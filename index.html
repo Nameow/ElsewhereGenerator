@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by drifting window sunlight and leaf shadows, with the soft focus, colour fringing and grain of an old home video. The mouse cursor is an arrow with a long springy cat-like tail that casts a shadow in the light. The starting scene of an atmospheric personal website.">
+<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and leaves drifting rainbow stardust behind it.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -19,6 +19,8 @@ precision highp float;
 uniform vec2 R;        // 画布大小
 uniform float T;       // 秒
 uniform sampler2D C;   // 光标和尾巴
+uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
+uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
 const vec3 SUN   = vec3(.95, .835, .71);  // 阳光的颜色
@@ -31,20 +33,23 @@ float noise(vec2 p){
   vec2 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f);
   return mix(mix(h(i), h(i + vec2(1,0)), f.x), mix(h(i + vec2(0,1)), h(i + 1.), f.x), f.y);
 }
-// 一层被风吹动的叶影
-float leaves(vec2 p, float soft, float seed){
-  p += vec2(sin(T*.55 + p.y*1.3 + seed), cos(T*.43 + p.x*1.1)) * .13;
-  vec2 id = floor(p), f = fract(p);
-  float s = 0.;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec2 g = vec2(float(x), float(y)), c = id + g + seed;
-    float a = h(c) * 6.283 + sin(T*.9 + h(c + 3.)*6.283) * .16;
-    vec2 d = f - g - .5 - (vec2(h(c + 7.), h(c + 11.)) - .5) * .7;
-    d = mat2(cos(a), -sin(a), sin(a), cos(a)) * d;
-    float e = length(d * vec2(1.25, 3.1 + 2.*abs(d.x)));
-    s = max(s, (1. - smoothstep(.62 - soft, .62 + soft, e)) * step(.28, h(c + 19.)));
-  }
-  return s;
+// 剪影的虚化采样，blur 越大离墙越远
+float leaf(vec2 u, float blur, vec3 ch){
+  float o = exp2(blur) / 1024. * .8;
+  vec3 c = texture2D(F, u, blur).rgb * 2.
+    + texture2D(F, u + vec2(o, o*.4), blur).rgb + texture2D(F, u + vec2(-o*.4, o), blur).rgb
+    + texture2D(F, u + vec2(-o, -o*.4), blur).rgb + texture2D(F, u + vec2(o*.4, -o), blur).rgb;
+  return dot(c, ch) / 6.;
+}
+float leaves(vec2 q){
+  float hang = clamp(.55 - q.y, 0., 1.1);              // 垂得越低，摆得越大
+  float gust = .45 + .9 * noise(vec2(T * .22, 4.));     // 一阵一阵的风
+  vec2 sway = vec2(sin(T*.75 + q.y*2.6 + q.x*1.4) * .034, sin(T*1.1 + q.x*5.) * .008) * hang * gust;
+  vec2 u = q + .5;
+  float near = smoothstep(.2, .75, leaf(u + sway, 1., vec3(1,0,0)));
+  float mid  = smoothstep(.08, .85, leaf(u + sway * .7 + vec2(.004 * sin(T*.5), 0.), 3.1, vec3(0,1,0)));
+  float far  = smoothstep(.22, .72, leaf(u + sway * .4, 4.2, vec3(0,0,1)));
+  return 1. - (1. - .74 * near) * (1. - .52 * mid) * (1. - .5 * far);
 }
 float edge(float d, float s){ return smoothstep(-s, s, d); }
 float pane(vec2 q, vec2 b, float s){ return edge(b.x - abs(q.x), s) * edge(b.y - abs(q.y), s); }
@@ -62,18 +67,17 @@ float light(vec2 uv){
   float w = pane(q, vec2(.36, .33), s);
   w *= 1. - .92 * (1. - edge(abs(q.x) - .016, s * .8));        // 竖窗框
   w *= 1. - .92 * (1. - edge(abs(q.y - .11) - .012, s * .8));  // 横窗框
-  float dense = smoothstep(-.35, .4, q.x + q.y * .7 + (noise(q * 4.) - .5) * .4);
-  float l = max(leaves(q * 7.5, .16, 2.) * .85, leaves(q * 4.2 + 5., .3, 9.) * .6);
-  return w * (1. - l * dense);
+  return w * (1. - leaves(q));
 }
-float shadow(vec2 uv){
+vec3 shadow(vec2 uv){
   vec2 o = uv + vec2(-20., 26.) / R;   // 影子落在右下方
-  float a = 0.;
+  vec4 a = vec4(0.);
   for (int i = 0; i < 8; i++) {
     float k = float(i) * .785;
-    a += texture2D(C, o + vec2(cos(k), sin(k)) * (i < 4 ? 2. : 4.5) / R).a;
+    a += texture2D(C, o + vec2(cos(k), sin(k)) * (i < 4 ? 2. : 4.5) / R);
   }
-  return a / 8.;
+  a /= 8.;
+  return clamp(1. - .8 * a.a + TINT * a.rgb, 0., 1.15);
 }
 void main(){
   vec2 uv = gl_FragCoord.xy / R;
@@ -83,7 +87,7 @@ void main(){
 
   vec2 off = vec2(FRINGE * (.6 + 1.6 * abs(uv.x - .5)), 0.);
   float lr = light(uv - off), lb = light(uv + off);
-  vec3 L = vec3(lr, (lr + lb) * .5, lb) * (1. - .8 * shadow(uv));
+  vec3 L = vec3(lr, (lr + lb) * .5, lb) * shadow(uv);
 
   float glow = pane(toWindow(uv), vec2(.36, .33), .34);
   vec3 col = SHADE * (.93 + .1 * noise(uv * vec2(R.x / R.y, 1.) * 2.3));
@@ -103,22 +107,58 @@ void main(){
 </script>
 <script>
 {
-  // ---- 可以随便调的参数 ----
-  const TAIL = {
-    joints: 24,     // 节数
-    gap: 5.5,       // 每节长度 (px)，总长 = joints * gap
-    base: 7,        // 根部粗细
-    tip: 2.5,       // 尾尖粗细
-    damping: 0.9,   // 越接近 1 越甩得开
-    wag: 0.16,      // 静止时摇摆的幅度
-    wagSpeed: 2.6   // 摇摆速度
-  };
+  // ---- 叶子剪影 ----
+  // 垂下来的羽状枝条，每根细茎两侧长满小叶
+  function drawLeaves() {
+    const N = 1024, c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = c.height = N;
+    g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
+    g.globalCompositeOperation = 'lighter';
+    g.lineCap = 'round';
+    let seed = 11;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const blade = (x, y, a, len, wide) => {
+      const dx = Math.cos(a), dy = Math.sin(a), w = len * wide;
+      g.beginPath(); g.moveTo(x, y);
+      g.bezierCurveTo(x + dx*len*.25 - dy*w, y + dy*len*.25 + dx*w, x + dx*len*.7 - dy*w*.8, y + dy*len*.7 + dx*w*.8, x + dx*len, y + dy*len);
+      g.bezierCurveTo(x + dx*len*.7 + dy*w*.8, y + dy*len*.7 - dx*w*.8, x + dx*len*.25 + dy*w, y + dy*len*.25 - dx*w, x, y);
+      g.fill();
+    };
+    const frond = (x, y, a, len, size, color) => {
+      g.fillStyle = g.strokeStyle = color;
+      const n = Math.round(len / (size * .56)), st = len / n, turn = (Math.PI / 2 - a) / n * (.7 + rnd() * .5);
+      for (let i = 0; i <= n; i++) {
+        const u = i / n, L = size * Math.pow(Math.sin(Math.PI * (.14 + u * .8)), .7);
+        if (i > 1) for (const side of [-1, 1])
+          if (rnd() > .05) blade(x, y, a + side * (1.12 - u * .5) + (rnd() - .5) * .28, L * (.85 + rnd() * .3), .2);
+        const nx = x + Math.cos(a) * st, ny = y + Math.sin(a) * st;
+        g.lineWidth = size * .075 * (1.3 - u);
+        g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        x = nx; y = ny; a += turn;
+      }
+      blade(x, y, a, size * .5, .17);
+    };
+    // 近：三四根看得清的长枝，从右上角垂下来
+    [[1010, 60, 2.95, 620, 92], [900, 20, 2.3, 690, 98], [1040, 300, 2.8, 520, 86], [600, 90, 2.5, 300, 70]].forEach(f => frond(...f, '#f00'));
+    // 中：虚一些的一层
+    for (let i = 0; i < 5; i++) frond(560 + rnd() * 500, 20 + rnd() * 330, 1.9 + rnd() * .9, 300 + rnd() * 260, 70 + rnd() * 30, '#0f0');
+    // 远：树冠，只剩一团团光斑
+    g.fillStyle = '#00f';
+    for (let i = 0; i < 330; i++) {
+      const x = N * (1.05 - Math.pow(rnd(), 1.5) * 1.05), y = N * Math.pow(rnd(), 1.3) * (.35 + .75 * x / N);
+      blade(x, y, rnd() * 6.28, 45 + rnd() * 50, .3);
+    }
+    return c;
+  }
 
   // 光标和尾巴先画在这张看不见的画布上，再交给着色器一起变成"录像"
-  const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
   const scene = document.getElementById('scene');
   const gl = scene.getContext('webgl', { antialias: false, alpha: false });
-  let U = null;
+  let U = null, quality = 1;
+  // 显卡把画面收走时不要僵在那里，恢复后重新开始
+  scene.addEventListener('webglcontextlost', e => { e.preventDefault(); U = null; });
+  scene.addEventListener('webglcontextrestored', () => location.reload());
   if (gl) {
     const make = (type, src) => {
       const sh = gl.createShader(type);
@@ -137,28 +177,29 @@ void main(){
       const at = gl.getAttribLocation(prog, 'p');
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      const leafTex = gl.createTexture(), cursorTex = gl.createTexture();
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, leafTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, drawLeaves());
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+      gl.uniform1i(gl.getUniformLocation(prog, 'F'), 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, cursorTex);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T') };
+      U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T'), TINT: gl.getUniformLocation(prog, 'TINT') };
     }
   }
   if (!U) scene.replaceWith(cv); // 没有 WebGL 时只显示光标
-  const css = getComputedStyle(document.documentElement);
-  const INK = css.getPropertyValue('--ink').trim(), BG = css.getPropertyValue('--bg').trim();
   const calm = matchMedia('(prefers-reduced-motion:reduce)');
   const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
-  const ROOT = { x: 9, y: 17 }; // 尾巴长在箭头的哪个位置
-
-  const pts = Array.from({ length: TAIL.joints }, (_, i) => {
-    const x = mouse.x + ROOT.x + i * 3, y = mouse.y + ROOT.y + i * 3;
-    return { x, y, px: x, py: y };
-  });
 
   function resize() {
-    const d = U ? Math.min(1, 1400 / innerWidth) : devicePixelRatio || 1; // 分辨率故意低一点，像录像
+    const d = U ? Math.min(1, 1400 / innerWidth) * quality : devicePixelRatio || 1; // 分辨率故意低一点，像录像
     cv.width = innerWidth * d;
     cv.height = innerHeight * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -173,77 +214,179 @@ void main(){
 
   const follow = e => { mouse.x = e.clientX; mouse.y = e.clientY; };
   addEventListener('pointermove', follow);
-  addEventListener('pointerdown', follow);
+  addEventListener('pointerdown', e => { follow(e); blink = 0; }); // 点一下也会眨
 
-  // 根部钉在箭头上，其余每节保持固定间距
-  function constrain() {
-    pts[0].x = mouse.x + ROOT.x;
-    pts[0].y = mouse.y + ROOT.y;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i];
-      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.001;
-      const k = (d - TAIL.gap) / d, share = i === 1 ? 0 : 0.5;
-      a.x += dx * k * share;       a.y += dy * k * share;
-      b.x -= dx * k * (1 - share); b.y -= dy * k * (1 - share);
+  // ---- 可以随便调的参数 ----
+  const DUST = {
+    every: 7,          // 每移动多少像素掉一颗
+    spread: 58,        // 散开的速度 (px/秒)
+    drift: 95,         // 被气流带着飘的力度
+    carry: .16,        // 顺着手的方向甩出去多少
+    life: [1.1, 2.6]   // 活多久 (秒)
+  };
+  const BLINK = { every: [2.2, 5], time: .3, stars: [6, 9] };
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const bits = [];                       // 所有飘着的东西
+  const drop = { x: mouse.x, y: mouse.y }; // 上一颗星尘掉落的位置
+  const vel = { x: 0, y: 0 }, was = { x: mouse.x, y: mouse.y }, look = { x: 0, y: 0 };
+  let hue = 0, idle = 0, blink = -1, nextBlink = 1.6, tilt = 0, wide = 0;
+
+  function dust(x, y, soft) {
+    const a = rand(0, 6.283), v = rand(.15, 1) * DUST.spread * (soft ? .5 : 1);
+    hue = (hue + 23) % 360;
+    bits.push({
+      x: x + rand(-4, 4), y: y + rand(-4, 4),
+      vx: Math.cos(a) * v + vel.x * DUST.carry * Math.random(), vy: Math.sin(a) * v + vel.y * DUST.carry * Math.random(),
+      age: 0, life: rand(...DUST.life), r: Math.random() < .35 ? rand(10, 16) : rand(3.5, 8),
+      hue: hue + rand(-15, 15), rot: rand(-.5, .5), spin: rand(-1.6, 1.6), seed: rand(0, 99)
+    });
+  }
+  function burst() {
+    const n = Math.round(rand(...BLINK.stars)), a0 = rand(0, 6.283);
+    for (let i = 0; i < n; i++) {
+      const a = a0 + i / n * 6.283 + rand(-.3, .3), v = rand(110, 250);
+      bits.push({ chrome: true, x: mouse.x + Math.cos(a) * 14, y: mouse.y + Math.sin(a) * 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60,
+        age: 0, life: rand(1.2, 2), r: rand(14, 27), rot: rand(0, 1.5), spin: rand(-3, 3), flip: rand(3, 7), seed: rand(0, 6) });
     }
   }
 
   function step(t) {
-    const wag = calm.matches ? 0 : TAIL.wag;
-    pts.forEach((p, i) => {
-      if (!i) return;
-      const u = i / (pts.length - 1);
-      const vx = (p.x - p.px) * TAIL.damping, vy = (p.y - p.py) * TAIL.damping;
-      p.px = p.x; p.py = p.y;
-      p.x += vx + 0.1 + Math.sin(t * TAIL.wagSpeed - u * 3) * wag * u;
-      p.y += vy + 0.3 * (1 - 1.7 * u); // 前半段下垂，尾尖往上翘
-    });
-    for (let n = 0; n < 12; n++) constrain();
-  }
+    const k = 1 - Math.exp(-DT * 18);
+    vel.x += ((mouse.x - was.x) / DT - vel.x) * k; vel.y += ((mouse.y - was.y) / DT - vel.y) * k;
+    was.x = mouse.x; was.y = mouse.y;
 
-  function draw() {
-    ctx.clearRect(0, 0, innerWidth, innerHeight);
-    ctx.lineCap = ctx.lineJoin = 'round';
-    ctx.strokeStyle = INK;
-
-    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-    let from = pts[0];
-    for (let i = 1; i < pts.length; i++) {
-      const to = i === pts.length - 1 ? pts[i] : mid(pts[i], pts[i + 1]);
-      ctx.lineWidth = TAIL.base + (TAIL.tip - TAIL.base) * (i / (pts.length - 1));
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.quadraticCurveTo(pts[i].x, pts[i].y, to.x, to.y);
-      ctx.stroke();
-      from = to;
+    // 沿着走过的路撒星尘
+    let dx = mouse.x - drop.x, dy = mouse.y - drop.y, d = Math.hypot(dx, dy);
+    if (d > DUST.every) {
+      const n = Math.min(40, Math.floor(d / DUST.every));
+      for (let i = 1; i <= n; i++) if (bits.length < 260) dust(drop.x + dx * i / n, drop.y + dy * i / n);
+      drop.x = mouse.x; drop.y = mouse.y; idle = 0;
+    }
+    if (!calm.matches) {
+      // 停着的时候也会轻轻冒几颗
+      idle += DT;
+      if (idle > .24) { idle = 0; const a = rand(0, 6.283); dust(mouse.x + Math.cos(a) * 20, mouse.y + Math.sin(a) * 12, true); }
+      if (t > nextBlink) { blink = 0; nextBlink = t + (Math.random() < .2 ? .45 : rand(...BLINK.every)); }
+    }
+    if (blink >= 0) {
+      const before = blink; blink += DT / BLINK.time;
+      if (before < .5 && blink >= .5) burst(); // 闭上的那一瞬间，星星迸出来
+      if (blink >= 1) blink = -1;
     }
 
-    // 箭头，尖端正好是真实的鼠标位置
-    ctx.save();
-    ctx.translate(mouse.x, mouse.y);
-    ctx.beginPath();
-    [[0, 0], [1, 21], [6.5, 16.5], [15, 15.5]].forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    for (let i = bits.length - 1; i >= 0; i--) {
+      const b = bits[i];
+      b.age += DT;
+      if (b.age > b.life) { bits.splice(i, 1); continue; }
+      const drag = Math.exp(-DT * (b.chrome ? 1.5 : 1.9));
+      if (b.chrome) b.vy += 190 * DT;
+      else {
+        b.vx += Math.sin(b.y * .021 + t * 1.4 + b.seed) * DUST.drift * DT;
+        b.vy += (Math.cos(b.x * .019 - t * 1.1 + b.seed) * DUST.drift - 14) * DT;
+      }
+      b.vx *= drag; b.vy *= drag;
+      b.x += b.vx * DT; b.y += b.vy * DT; b.rot += b.spin * DT;
+    }
+
+    const speed = Math.hypot(vel.x, vel.y), m = speed > 30;
+    const e = 1 - Math.exp(-DT * (m ? 16 : 2.5));
+    look.x += ((m ? vel.x / speed : Math.sin(t * .9) * .5) - look.x) * e;
+    look.y += ((m ? vel.y / speed : Math.sin(t * .63) * .45) - look.y) * e;
+    tilt += (Math.max(-.45, Math.min(.45, vel.x * .0005)) - tilt) * (1 - Math.exp(-DT * 9));
+    wide += (Math.min(1, speed / 1400) - wide) * (1 - Math.exp(-DT * 8));
+  }
+
+  const ramp = (x0, y0, x1, y1, stops) => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    stops.forEach(([o, c]) => g.addColorStop(o, c));
+    return g;
+  };
+  // 四角星的轮廓，pinch 越小角越尖
+  function star(r, pinch) {
+    ctx.beginPath(); ctx.moveTo(r, 0);
+    for (let i = 1; i <= 4; i++) {
+      const a = i * Math.PI / 2, m = a - Math.PI / 4;
+      ctx.quadraticCurveTo(Math.cos(m) * r * pinch, Math.sin(m) * r * pinch, Math.cos(a) * r, Math.sin(a) * r);
+    }
     ctx.closePath();
-    ctx.fillStyle = BG;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.stroke();
+  }
+
+  function drawDust(b, t) {
+    const u = b.age / b.life, tw = .78 + .22 * Math.sin(t * 9 + b.seed * 7);
+    const r = b.r * Math.min(1, u * 9) * Math.pow(1 - u, .6) * tw;
+    if (r < .3) return;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+    ctx.fillStyle = `hsla(${b.hue},95%,66%,.2)`;
+    ctx.beginPath(); ctx.arc(0, 0, r * .95, 0, 7); ctx.fill();
+    ctx.fillStyle = `hsl(${b.hue},88%,60%)`; star(r * 1.25, .2); ctx.fill();
+    ctx.fillStyle = `hsl(${b.hue},100%,94%)`; star(r * .62, .22); ctx.fill();
     ctx.restore();
+  }
+  function drawChrome(b) {
+    const u = b.age / b.life, r = b.r * Math.min(1, u * 12) * Math.min(1, (1 - u) * 3);
+    if (r < .5) return;
+    const f = Math.cos(b.age * b.flip + b.seed);        // 在空中翻转
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot); ctx.scale(Math.sign(f || 1) * Math.max(.4, Math.abs(f)), 1);
+    star(r + 1.3, .27); ctx.fillStyle = '#454c6e'; ctx.fill();
+    const o = f * r * .35;                               // 反光跟着翻转滑动
+    star(r, .27); ctx.fillStyle = ramp(-r * .6, -r + o, r * .6, r + o, [[0, '#ffffff'], [.36, '#dbe6fb'], [.49, '#93a4cd'], [.54, '#3a4268'], [.64, '#b5abd6'], [1, '#fbf1ff']]); ctx.fill();
+    star(r * .42, .14); ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill();
+    ctx.restore();
+  }
+
+  // 彩虹眼
+  function drawEye(t) {
+    const open = blink < 0 ? 1 : Math.pow(Math.abs(1 - blink * 2), .8);
+    const H = (14 + 3.5 * wide) * open + .5, W = 22 + 2.5 * (1 - open);
+    ctx.save(); ctx.translate(mouse.x, mouse.y); ctx.rotate(tilt);
+    const lid = () => { ctx.beginPath(); ctx.moveTo(-W, 2); ctx.quadraticCurveTo(-3, -H * 1.75, W, 1); ctx.quadraticCurveTo(2, H * 1.5 + 2 * (1 - open), -W, 2); ctx.closePath(); };
+    ctx.strokeStyle = '#2a1d33'; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 1.9;
+    [-.75, -.4, 0, .4, .75].forEach(k => {
+      const x = k * 18, y = -H * .87 * (1 - k * k * .8), up = 7.5 * open - 5 * (1 - open);  // 闭眼时睫毛垂下来
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + k * 3, y - up * .6, x + k * 9, y - up); ctx.stroke();
+    });
+    ctx.save(); lid(); ctx.clip();
+    ctx.fillStyle = ramp(0, -12, 0, 13, [[0, '#d9cfe0'], [.4, '#fffdfb'], [1, '#f5dfe6']]); ctx.fillRect(-26, -24, 52, 48);
+    ctx.translate(look.x * 7, look.y * 4.5);
+    const R = 10.4, seg = 36;
+    for (let i = 0; i < seg; i++) {                      // 彩虹虹膜，慢慢旋转
+      ctx.fillStyle = `hsl(${i / seg * 360 + t * 40},88%,66%)`;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, i / seg * 6.283, (i + 1.3) / seg * 6.283); ctx.fill();
+    }
+    const g = ctx.createRadialGradient(0, 0, 3, 0, 0, R);
+    [[0, 'rgba(255,255,255,.75)'], [.45, 'rgba(255,255,255,.1)'], [.8, 'rgba(60,30,110,.12)'], [1, 'rgba(42,22,80,.85)']].forEach(([o, c]) => g.addColorStop(o, c));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R + .3, 0, 7); ctx.fill();
+    ctx.fillStyle = '#150e20'; ctx.beginPath(); ctx.arc(0, 0, 4.1 - wide, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-3.4, -3.8, 2.4, 0, 7); ctx.arc(3.2, 3.6, 1.1, 0, 7); ctx.fill();
+    ctx.restore();
+    lid(); ctx.lineWidth = 2.1; ctx.stroke();
+    ctx.restore();
+  }
+
+  function draw(t) {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    bits.forEach(b => b.chrome || drawDust(b, t));
+    drawEye(t);
+    bits.forEach(b => b.chrome && drawChrome(b));
   }
 
   // 固定步长，60Hz 和 144Hz 屏幕手感一致
   const DT = 1 / 120;
-  let last = performance.now(), acc = 0, time = 0;
+  let last = performance.now(), acc = 0, time = 0, slow = 0;
   function frame(now) {
+    // 连续太慢就降低分辨率，保证能动
+    const gap = now - last;
+    if (gap < 1000) slow = gap > 45 ? slow + 1 : Math.max(0, slow - 1);
+    if (U && slow > 12 && quality > .65) { quality *= .8; slow = 0; resize(); }
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
     while (acc >= DT) { time += DT; step(time); acc -= DT; }
-    pts[0].x = mouse.x + ROOT.x;
-    pts[0].y = mouse.y + ROOT.y;
-    draw();
+    draw(time);
     if (U) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
       gl.uniform1f(U.T, calm.matches ? 8 : (now / 1000) % 3600);
+      gl.uniform1f(U.TINT, .4);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     requestAnimationFrame(frame);
