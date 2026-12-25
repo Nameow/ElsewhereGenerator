@@ -223,11 +223,11 @@ void main(){
 
   // ---- 可以随便调的参数 ----
   const TAIL = {
-    every: [5.5, 1.5, 24],   // 两颗星的间距：常见, 最密, 最疏
-    size: [6.5, 2.2, 16],  // 常见大小, 最小, 最大
+    every: [4.2, 1.2, 20],   // 两颗星的间距：常见, 最密, 最疏
+    size: [4, 1.5, 7.5],   // 常见大小, 最小, 最大
     specks: 3,            // 每颗星旁边最多带几粒小光点
     width: 7,             // 大多数离路线多远，少数会飘到三四倍外
-    blurry: .42,          // 有多少是虚的
+    blurry: .74,          // 有多少是虚的
     fall: [6, 24],        // 一开始往下落的速度 (px/秒)
     weight: 46,           // 越落越快
     breeze: 13,           // 一起被风轻轻推着走
@@ -248,13 +248,13 @@ void main(){
 
   const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / .75;   // 多在中间，少数偏远
   function spark(x, y, r, dot) {
-    const blur = Math.random() < TAIL.blurry ? (Math.random() < .45 ? 2 : 1) : 0;    // 0 清晰 1 微虚 2 失焦
+    const blur = Math.random() < TAIL.blurry ? (Math.random() < .5 ? 2 : 1) : 0;    // 0 清晰 1 微虚 2 失焦
     const far = TAIL.width * (Math.random() < .16 ? 3.4 : 1) * (1 + blur * .5);
     bits.push({
-      dot, blur, r: r * [1, 1.1, 1.4][blur], x: x + bell() * far, y: y + bell() * far,
+      dot, blur, r: r * [1, 1.1, 1.35][blur], x: x + bell() * far, y: y + bell() * far,
       vx: rand(-14, 14) + vel.x * .02, vy: rand(...TAIL.fall) * [1, .8, .5][blur] + vel.y * .02,
       age: -Math.random() * Math.random() * .3, life: rand(...TAIL.life) * (dot ? .85 : 1) * rand(.75, 1.2), hue: hue + bell() * 22,
-      dim: [rand(.75, 1), rand(.5, .85), rand(.3, .6)][blur], long: Math.random() < .22 ? rand(1.3, 1.8) : 1,
+      dim: [rand(.75, 1), rand(.7, 1), rand(.6, .95)][blur], long: Math.random() < .22 ? rand(1.2, 1.5) : 1,
       rot: rand(-.6, .6), spin: rand(-1, 1), phase: rand(0, 6.283), beat: rand(7, 19)
     });
   }
@@ -264,7 +264,7 @@ void main(){
     nextGap = natural(...TAIL.every);
     if (bits.length > 520) return;
     if (Math.random() < .8) spark(x, y, natural(...TAIL.size));
-    for (let i = Math.floor(rand(0, TAIL.specks + 1)); i > 0; i--) spark(x, y, natural(1.5, .7, 3.6), true);
+    for (let i = Math.floor(rand(0, TAIL.specks + 1)); i > 0; i--) spark(x, y, natural(1.2, .6, 2.5), true);
   }
   // 沿着真实路线撒，甩得再快也不会断
   function followPath() {
@@ -294,7 +294,7 @@ void main(){
     followPath();
     if (!calm.matches) {
       drip += DT;                          // 停着时，偶尔从眼睛下面落一颗
-      if (drip > .34) { drip = rand(0, .15); hue += 14; spark(mouse.x + rand(-12, 12), mouse.y + 7, natural(3.4, 1.6, 7), Math.random() < .5); }
+      if (drip > .34) { drip = rand(0, .15); hue += 14; spark(mouse.x + rand(-12, 12), mouse.y + 7, natural(2.6, 1.2, 4.8), Math.random() < .5); }
       if (t > nextBlink) { blink = 0; nextBlink = t + (Math.random() < .2 ? .45 : rand(...BLINK.every)); }
     }
     if (blink >= 0) {
