@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails sparse grey dust and lint that only show in the light, and faint ghostly Chinese characters that are shadows in the sun and light in the shade.">
+<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails sparse grey dust and lint that only show in the light, and faint ghostly Chinese characters that are shadows in the sun and light in the shade. Small chrome butterflies flutter off and dissolve into the wall, their shadows last.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -20,7 +20,7 @@ uniform vec2 R;        // 画布大小
 uniform float T;       // 秒
 uniform sampler2D C;   // 光标和尾巴
 uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
-uniform sampler2D M;   // R 字  G 灰屑  B 发白的浮尘
+uniform sampler2D M;   // R 字  G 灰屑和绒毛  B 蝴蝶的影子
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
@@ -93,6 +93,7 @@ void main(){
   // 字：落在光里是影子，落在暗处变成光
   float lit = (lr + lb) * .5;
   vec3 ink = vec3(texture2D(M, uv - vec2(1.2, 0.) / R).r, texture2D(M, uv).r, texture2D(M, uv + vec2(1.2, 0.) / R).r);
+  L *= 1. - .7 * texture2D(M, uv).b * vec3(1., .97, .92);
   ink = pow(ink, vec3(.8));
   L = L * (1. - .5 * ink) + ink * .33 * (1. - smoothstep(.38, .62, lit));
 
@@ -105,7 +106,6 @@ void main(){
   vec3 mote = texture2D(M, uv).rgb;
   float inLight = smoothstep(.22, .75, lit);
   col = mix(col, vec3(.44, .375, .35), min(1., mote.g) * inLight * .62);
-  col = mix(col, vec3(.99, .95, .88), min(1., mote.b) * inLight * .55);
 
   vec4 r = texture2D(C, uv - vec2(1.1, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1, 0.) / R);
   col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr);
@@ -251,8 +251,8 @@ void main(){
     size: [.8, .4, 1.7],    // 半径
     width: 6,              // 离路线多远以内
     life: [2.4, 6],        // 飘多久 (秒)
-    lint: .48,             // 有多少是细绒毛
-    pale: .3,              // 有多少是发白的
+    fluff: .36,            // 有多少是绒毛团
+    fluffSize: [14, 6, 25], // 绒毛团大小
     around: 70             // 空气里本来就有的灰尘
   };
   const WORDS = {
@@ -260,12 +260,13 @@ void main(){
     size: [14, 10, 20],     // 字号
     life: [3, 5.4],        // 留多久 (秒)
     blurry: .55,           // 有多少是虚的
-    whole: .02,            // 每次起头，有多大机会漏出一整句
-    scrap: .16,            // 有多大机会漏出两三个连着的字，其余全是散字
+    whole: .006,           // 每次起头，有多大机会漏出一整句
+    scrap: .06,            // 有多大机会漏出两三个连着的字，其余全是散字
     lines: ['别处也有下午', '光走得很慢', '窗户记得你', '把门留着', '你刚才来过吗', '风替你翻了一页', '我把夏天放在这里了', '再待一会儿', '这里还是白天', '有人在院子里叫你', '灰尘也在晒太阳', '回去的路很亮'],
-    strays: '梦窗风慢远空夏叶昨醒旧蝉云门影静'
+    strays: '梦窗风慢远空夏叶昨醒旧蝉云门影静雨雪雾霜露虹雷月星夜晨昏午春秋冬潮汐岸岛湖海河溪井池泉浪沙石山谷坡崖林森草苔藤蔓花蕊瓣枝根芽果种麦稻田埂烟火灯烛灰炭煤铁铜锡银瓷瓦砖墙屋檐梁柱阶梯楼巷街桥站台轨车船帆桨锚舱票邮信封纸笔墨页书字句词谜题答问听说讲喊唱念读写画描擦抹涂染红橙黄绿青蓝紫白黑灰粉褐透明暗亮浅深浓淡冷暖热凉冰烫湿干软硬轻重薄厚空满半缺圆方尖弯直斜长短宽窄高低上下左右前后里外东西南北中间边角缝洞孔隙痕迹印斑点线面层圈环结绳线针布衣袖领扣鞋帽伞镜梳钥匙锁钉锤刀叉碗碟杯壶瓶罐盐糖醋茶酒米面饼粥汤豆瓜桃李杏梨枣栗橘柿莓樱兰菊荷梅竹松柏柳槐桐杨榆枫猫狗鸟雀鸦燕鸽鹤鹿狐兔鼠牛羊马驴鱼虾蟹贝螺蛙龟蛇虫蚁蜂蝶蛾萤蛛蜻蜓茧翅羽尾爪角毛皮骨血肉心肺胃眼耳鼻舌唇牙眉睫发额颈肩臂肘腕手指掌腰背膝脚踝步走跑跳爬飞落停站坐躺睡醒哭笑怕想念忘记得失找寻丢捡藏露躲等盼候追赶逃回来去到离别逢遇见看望瞧盯瞥闻嗅尝触摸碰抱握牵推拉拽扔抛接递送收拆开关合闭锁启始终止续断裂碎破补缝织编折叠卷铺盖揭掀翻转旋绕缠滚滑漂浮沉溺游泳渡越穿过经历年岁月日时分秒刻钟表针摆历史古今曾已未将再又还仍却但若如似像非是有无多少几数一二三四五六七八九十百千万零我你他她它们谁人孩童爷奶爸妈哥姐弟妹邻客友伴陌生名姓号呼唤应答声音响静寂默哑噪嗡铃鼓笛琴弦曲调拍歌舞戏幕台偶糖球棋牌风筝秋千木陀螺气泡弹珠粉笔黑板操场课桌椅床枕被帘毯席扇炉柜抽屉匣盒箱袋篮筐桶盆皂牙刷毛巾电视雪花频道遥控按键屏幕像素噪波信号断线拨号留言录磁带倒退快慢重播定格胶片底相框曝光模糊焦距远近'
   };
-  const BLINK = { every: [2.2, 5], time: .3, stars: [5, 13], size: [6, 2.5, 15] }   // size: 常见大小, 最小, 最大;
+  const FLIES = { most: 4, size: [15, 10, 21], life: [5, 8.5] };   // 蝴蝶：最多几只, 单边翅膀大小, 飞多久
+  const BLINK = { every: [2.2, 5], time: .3, stars: [2, 6], size: [5.5, 2.5, 11] }   // size: 常见大小, 最小, 最大;
 
   const rand = (a, b) => a + Math.random() * (b - a);
   // 自然的大小：多数偏小，偶尔冒出一颗大的
@@ -280,13 +281,13 @@ void main(){
   const motes = [], glyphs = [];
   const newMote = (x, y, still) => ({
     x, y, still, vx: rand(-9, 9), vy: rand(-9, 7), age: still ? rand(0, 9) : 0, life: still ? Infinity : rand(...MOTES.life),
-    r: natural(...MOTES.size), soft: Math.random() < .1 ? rand(2.5, 5) : 0, lint: Math.random() < MOTES.lint ? natural(5, 2.2, 14) : 0, bend: rand(-1.3, 1.3), rot: rand(0, 6.283), spin: rand(-.5, .5), pale: Math.random() < MOTES.pale, phase: rand(0, 6.283), beat: rand(.3, 1.4), dim: rand(.3, .95)
+    r: natural(...MOTES.size), soft: Math.random() < .1 ? rand(2.5, 5) : 0, fluff: Math.random() < MOTES.fluff ? natural(...MOTES.fluffSize) : 0, kind: Math.floor(rand(0, 12)), rot: rand(0, 6.283), spin: rand(-.35, .35), phase: rand(0, 6.283), beat: rand(.3, 1.4), dim: rand(.3, .95)
   });
   for (let i = 0; i < MOTES.around; i++) motes.push(newMote(rand(0, innerWidth), rand(0, innerHeight), true));
 
   // 下一个该掉的字：多半是散的，像没记全的梦
   const pick = a => a[Math.floor(Math.random() * a.length)];
-  const loose = [...WORDS.lines.join(''), ...WORDS.strays, ...WORDS.strays];
+  const loose = [...new Set(WORDS.lines.join('') + WORDS.strays)];
   let line = '', at = 0, ended = false;
   function nextChar() {
     ended = false;
@@ -350,7 +351,33 @@ void main(){
     }
   }
 
+  const flies = [];
+  function hatch() {
+    const a = rand(0, 6.283);
+    flies.push({ x: mouse.x + Math.cos(a) * 12, y: mouse.y + Math.sin(a) * 7, dir: rand(-2.6, -.5), turn: 0, pace: rand(38, 72), size: natural(...FLIES.size),
+      age: 0, life: rand(...FLIES.life), beat: rand(11, 17), wing: rand(0, 6), seed: rand(0, 99), rot: null });
+  }
+  function moveFlies(t) {
+    for (let i = flies.length - 1; i >= 0; i--) {
+      const f = flies[i];
+      f.age += DT;
+      if (f.age > f.life) { flies.splice(i, 1); continue; }
+      const glide = Math.sin(t * .9 + f.seed) > .55;                      // 扇一阵，滑一小段
+      f.wing += (glide ? .22 : 1) * f.beat * DT;
+      f.turn += (Math.sin(t * 1.7 + f.seed) * 1.5 + Math.sin(t * 3.9 + f.seed * 2) * 1.6 - f.turn) * DT * 3;
+      f.dir += f.turn * DT;
+      const v = f.pace * (.75 + .45 * Math.cos(f.wing));                  // 每扇一下往前一窜
+      f.x += Math.cos(f.dir) * v * DT + Math.sin(t * .8 + f.seed) * 6 * DT;
+      f.y += Math.sin(f.dir) * v * DT + Math.sin(f.wing) * 11 * DT;
+      const want = f.dir + Math.PI / 2;
+      f.rot = f.rot === null ? want : f.rot + (want - f.rot) * DT * 5;
+    }
+  }
+
+  let blinks = 0;
   function burst() {
+    const hatching = blinks++ ? Math.floor(rand(0, 2.3)) : 2;
+    for (let i = 0; i < hatching && flies.length < FLIES.most; i++) hatch();
     const n = Math.round(rand(...BLINK.stars));
     for (let i = 0; i < n; i++) {
       const a = rand(0, 6.283), r = natural(...BLINK.size), v = rand(50, 230) * Math.pow(6 / r, .35); // 小的飞得快，大的沉
@@ -366,6 +393,7 @@ void main(){
 
     followPath();
     moveAir(t);
+    moveFlies(t);
     if (!calm.matches) {
       if (t > nextBlink) { blink = 0; nextBlink = t + (Math.random() < .2 ? .45 : rand(...BLINK.every)); }
     }
@@ -410,14 +438,46 @@ void main(){
   };
   // 每个字用到时才画：清晰、微虚、很虚 三张
   const cache = {};
-  const glyph = ch => cache[ch] || (cache[ch] = (() => {
+  const glyph = ch => {
+    if (cache[ch]) return cache[ch];
+    const old = Object.keys(cache); if (old.length > 90) delete cache[old.find(k => !glyphs.some(g => g.ch === k)) || old[0]];
+    return cache[ch] = (() => {
     const c = document.createElement('canvas'), g = c.getContext('2d');
     c.width = c.height = 96;
     g.fillStyle = '#f00'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.font = '600 62px "Songti SC","STSong","Noto Serif SC","Noto Serif CJK SC","SimSun",serif';
     g.fillText(ch, 48, 51);
     return [c, defocus(c, 28), defocus(c, 14)];
-  })());
+    })();
+  };
+  // 绒毛团：几十上百根极细的卷毛缠在一起，外圈散，中心糊成一团
+  const tufts = Array.from({ length: 12 }, (_, n) => {
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = c.height = 96; g.translate(48, 48);
+    const long = n % 3 === 0 ? rand(1.5, 2) : rand(1, 1.3), R = 17;       // 三分之一是拉长的一缕
+    g.scale(Math.sqrt(long), 1 / Math.sqrt(long));
+    const haze = g.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
+    [[0, .24], [.4, .1], [1, 0]].forEach(([o, k]) => haze.addColorStop(o, `rgba(0,255,0,${k})`));
+    g.fillStyle = haze; g.fillRect(-48, -48, 96, 96);
+    g.strokeStyle = '#0f0'; g.lineCap = 'round';
+    const clumps = Array.from({ length: 3 }, () => [rand(-.5, .5) * R, rand(-.5, .5) * R]);
+    for (let i = 0; i < 130; i++) {
+      const o = clumps[i % 3], out = Math.random() < .45;
+      let x = o[0] + bell() * R * .45, y = o[1] + bell() * R * .45, a = rand(0, 6.283), turn = bell() * .5;
+      g.globalAlpha = out ? rand(.35, .75) : rand(.15, .4); g.lineWidth = out ? rand(.7, 1.3) : rand(.5, 1);
+      g.beginPath(); g.moveTo(x, y);
+      for (let k = Math.floor(rand(5, out ? 17 : 10)); k > 0; k--) {
+        turn = turn * .8 + bell() * .28; a += turn;
+        const px = x, py = y; x += Math.cos(a) * 2.7; y += Math.sin(a) * 2.7;
+        g.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+      }
+      g.stroke();
+    }
+    // 清晰的细毛叠在化开的一层上，才蓬
+    const m = document.createElement('canvas'), q = m.getContext('2d'), soft = defocus(c, 24);
+    m.width = m.height = 96; q.globalAlpha = .3; q.drawImage(soft, 0, 0); q.globalAlpha = .8; q.drawImage(c, 0, 0);
+    return m;
+  });
   function drawAir(t) {
     air.globalCompositeOperation = 'source-over'; air.globalAlpha = 1;
     air.fillStyle = '#000'; air.fillRect(0, 0, innerWidth, innerHeight);
@@ -431,13 +491,14 @@ void main(){
       air.globalAlpha = a * .38; air.drawImage(glyph(g.ch)[1], -S / 2 + g.gx * (.5 + u), -S / 2 + g.gy, S, S);   // 重影，越久错得越开
       air.restore();
     }
+    flies.forEach(drawFlyShadow);
     for (const m of motes) {
       const u = m.still ? .3 : m.age / m.life, a = (m.still ? .6 : Math.min(1, m.age * 8) * Math.min(1, (1 - u) * 2.5)) * m.dim;
-      air.globalAlpha = a; air.fillStyle = air.strokeStyle = m.pale ? '#00f' : '#0f0';
-      if (m.lint) {                                       // 一小截弯弯的绒毛
-        const c = Math.cos(m.rot), n = Math.sin(m.rot), l = m.lint;
-        air.lineWidth = .8; air.lineCap = 'round'; air.beginPath(); air.moveTo(m.x - c * l, m.y - n * l);
-        air.quadraticCurveTo(m.x - n * l * m.bend, m.y + c * l * m.bend, m.x + c * l, m.y + n * l); air.stroke(); continue;
+      air.globalAlpha = a; air.fillStyle = '#0f0';
+      if (m.fluff) {
+        const S = m.fluff * 2, sway = Math.sin(t * m.beat + m.phase);
+        air.save(); air.translate(m.x, m.y); air.rotate(m.rot); air.scale(1 + sway * .06, 1 - sway * .06);   // 被气流轻轻捏一下
+        air.drawImage(tufts[m.kind], -S / 2, -S / 2, S, S); air.restore(); continue;
       }
       if (m.soft) { air.globalAlpha = a * .22; air.beginPath(); air.arc(m.x, m.y, m.soft, 0, 7); air.fill(); continue; }
       air.beginPath(); air.ellipse(m.x, m.y, m.r * 1.35, m.r * .75, m.rot, 0, 7); air.fill();
@@ -480,6 +541,77 @@ void main(){
     g.putImageData(img, 0, 0);
     return c;
   }
+
+  // ---- 铬蝴蝶 ----
+  // 先画一边翅膀的轮廓，磨成鼓起来的厚度，再按扇动的角度算出每张的反光
+  const WN = 112, WF = 12, wings = [];
+  let relief = null, shade = null;
+  function wingShape(g) {
+    const P = (x, y) => [(x + .06) * 100, (y + .98) * 55];
+    const curve = (...q) => g.bezierCurveTo(...P(q[0], q[1]), ...P(q[2], q[3]), ...P(q[4], q[5]));
+    g.beginPath(); g.moveTo(...P(0, -.08));                                // 前翅
+    curve(.18, -.62, .62, -.98, .95, -.86); curve(1.05, -.8, .9, -.45, .78, -.16); curve(.62, .04, .25, .06, 0, .04); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(...P(0, 0));                                   // 后翅，拖一小截尾突
+    curve(.3, -.02, .74, .04, .74, .34); curve(.74, .56, .58, .6, .53, .66); curve(.55, .8, .56, .92, .47, .96); curve(.41, .9, .42, .78, .36, .7); curve(.16, .62, .04, .3, 0, .08); g.closePath(); g.fill();
+  }
+  function carve() {
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    c.width = c.height = WN; g.fillStyle = '#fff'; wingShape(g);
+    const mask = new Float32Array(WN * WN);
+    const px = g.getImageData(0, 0, WN, WN).data; for (let i = 0; i < mask.length; i++) mask[i] = px[i * 4 + 3] / 255;
+    g.globalCompositeOperation = 'destination-out'; g.lineWidth = 2.4; g.lineCap = 'round';        // 翅脉是压下去的细沟
+    [[.84, -.5], [.6, .3]].forEach(([x, y]) => { g.beginPath(); g.moveTo(6, 53); g.quadraticCurveTo((x * .5 + .06) * 100, (y * .75 + .98) * 55, (x * .9 + .06) * 100, (y * .9 + .98) * 55); g.stroke(); });
+    const vein = g.getImageData(0, 0, WN, WN).data;
+    const blur = (a, R) => { for (let pass = 0; pass < 2; pass++) for (const [s1, s2] of [[1, WN], [WN, 1]]) { const o = new Float32Array(a.length); for (let u = 0; u < WN; u++) { let sum = 0; for (let v = -R; v < WN; v++) { if (v + R < WN) sum += a[u * s2 + (v + R) * s1]; if (v - R - 1 >= 0) sum -= a[u * s2 + (v - R - 1) * s1]; if (v >= 0) o[u * s2 + v * s1] = sum / (2 * R + 1); } } a = o; } return a; };
+    const big = blur(mask, 7), small = blur(Float32Array.from(mask, (m, i) => vein[i * 4 + 3] / 255), 1);
+    relief = { mask, h: big.map((b, i) => Math.sqrt(Math.max(0, b)) * 8 + small[i] * 1.3) };
+    const k = document.createElement('canvas'), q = k.getContext('2d'); k.width = k.height = WN; q.fillStyle = '#00f'; wingShape(q);
+    shade = defocus(k, 24);
+  }
+  const flapAt = i => (-10 + i / (WF - 1) * 74) * Math.PI / 180;
+  function renderWing(n) {
+    if (!relief) carve();
+    const c = document.createElement('canvas'), g = c.getContext('2d'), img = g.createImageData(c.width = WN, c.height = WN);
+    const th = flapAt(n), C = Math.cos(th), Q = Math.sin(th), { mask, h } = relief;
+    for (let y = 1; y < WN - 1; y++) for (let x = 1; x < WN - 1; x++) {
+      const i = y * WN + x; if (mask[i] < .02) continue;
+      let nx = (h[i - 1] - h[i + 1]) * .9, ny = (h[i + WN] - h[i - WN]) * .9, nz = 1, l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+      const X = nx * C + nz * Q, Z = Math.max(.05, nz * C - nx * Q);
+      let col = sky(2 * Z * X + x * .012, 2 * Z * ny * .9 + ny * .3 + .16 - (y / WN - .45) * .55);
+      col = lerp3(col, [255, 255, 255], Math.min(1, Math.pow(Math.max(0, X * -.42 + ny * .55 + Z * .72), 24) * 1.1));
+      img.data.set([...col, mask[i] * 255], i * 4);
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  function pose(g, f, sprite) {                                             // 两边翅膀各按扇动角度压扁
+    const n = Math.max(0, Math.min(WF - 1, Math.round((.5 - .5 * Math.cos(f.wing)) * (WF - 1)))), w = Math.max(.3, Math.cos(flapAt(n)));
+    const S = f.size / 50;
+    for (const side of [1, -1]) { g.save(); g.scale(side * w * S / 2 * 1.02, S / 2 * 1.02); g.drawImage(sprite || wings[n], -6, -54); g.restore(); }
+  }
+  // 金属先淡掉，影子多留一会儿
+  const solidity = f => Math.min(1, f.age * 3) * (1 - ss(.42, .78, f.age / f.life));
+  const shadowOf = f => Math.min(1, f.age * 3) * (1 - ss(.72, 1, f.age / f.life));
+  function drawFly(f) {
+    const a = solidity(f);
+    if (wings.length < WF || a < .01) return;
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot); ctx.globalAlpha = a;
+    pose(ctx, f);
+    const L = f.size * .5;                                                  // 身体和触角
+    ctx.strokeStyle = '#3a4060'; ctx.lineCap = 'round'; ctx.lineWidth = .8;
+    for (const k of [1, -1]) { ctx.beginPath(); ctx.moveTo(0, -L * .7); ctx.quadraticCurveTo(k * L * .15, -L * 1.4, k * L * .55, -L * 1.75); ctx.stroke(); }
+    ctx.fillStyle = ramp(-L * .16, 0, L * .16, 0, [[0, '#4a5276'], [.4, '#f4f8ff'], [.7, '#8d98bd'], [1, '#30365a']]);
+    ctx.beginPath(); ctx.ellipse(0, -L * .05, L * .13, L * .78, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  function drawFlyShadow(f) {
+    const a = shadowOf(f) - solidity(f) * .45;                              // 金属还在时，它自己已经有一部分影子
+    if (!shade || a < .01) return;
+    const k = defocusScale(f);
+    air.save(); air.translate(f.x + 20, f.y + 26); air.rotate(f.rot); air.scale(k, k); air.globalAlpha = a;
+    pose(air, f, shade); air.restore();
+  }
+  const defocusScale = f => 1 + .25 * ss(.5, 1, f.age / f.life);            // 影子最后化开变大
   function drawChrome(b) {
     if (sprites.length < TURN || b.age < 0) return;
     const u = b.age / b.life, k = Math.min(1, u * 10), r = b.r * (k + .35 * Math.sin(k * Math.PI)) * Math.min(1, (1 - u) * 3) * 1.25;
@@ -522,6 +654,7 @@ void main(){
   function draw(t) {
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     drawAir(t);
+    flies.forEach(drawFly);
     drawEye(t);
     bits.forEach(b => b.chrome && drawChrome(b));
   }
@@ -537,7 +670,7 @@ void main(){
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
     while (acc >= DT) { time += DT; step(time); acc -= DT; }
-    if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); // 每帧算一张，不卡启动
+    if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); else if (wings.length < WF) wings.push(renderWing(wings.length)); // 每帧算一张，不卡启动
     draw(time);
     if (U) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
