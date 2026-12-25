@@ -94,7 +94,7 @@ void main(){
   float lit = (lr + lb) * .5;
   vec3 ink = vec3(texture2D(M, uv - vec2(1.2, 0.) / R).r, texture2D(M, uv).r, texture2D(M, uv + vec2(1.2, 0.) / R).r);
   ink = pow(ink, vec3(.8));
-  L = L * (1. - .74 * ink) + ink * .5 * (1. - smoothstep(.38, .62, lit));
+  L = L * (1. - .5 * ink) + ink * .33 * (1. - smoothstep(.38, .62, lit));
 
   float glow = pane(toWindow(uv), vec2(.36, .33), .34);
   vec3 col = SHADE * (.93 + .1 * noise(uv * vec2(R.x / R.y, 1.) * 2.3));
