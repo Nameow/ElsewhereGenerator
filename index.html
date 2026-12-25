@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and leaves drifting rainbow stardust behind it.">
+<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails a fluffy, swaying tail made of small rainbow stars.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -153,6 +153,7 @@ void main(){
 
   // 光标和尾巴先画在这张看不见的画布上，再交给着色器一起变成"录像"
   const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
   const scene = document.getElementById('scene');
   const gl = scene.getContext('webgl', { antialias: false, alpha: false });
   let U = null, quality = 1;
@@ -217,37 +218,73 @@ void main(){
   addEventListener('pointerdown', e => { follow(e); blink = 0; }); // 点一下也会眨
 
   // ---- 可以随便调的参数 ----
-  const DUST = {
-    every: 7,          // 每移动多少像素掉一颗
-    spread: 58,        // 散开的速度 (px/秒)
-    drift: 95,         // 被气流带着飘的力度
-    carry: .16,        // 顺着手的方向甩出去多少
-    life: [1.1, 2.6]   // 活多久 (秒)
+  const TAIL = {
+    stars: 120,       // 由多少颗星星组成
+    length: 165,      // 静止时的长度 (px)
+    fluff: 15,        // 中段最蓬的地方有多宽
+    wag: .3,          // 摇摆幅度
+    speed: 2.7,       // 摇摆快慢
+    damping: .93      // 越接近 1 越甩得开
   };
-  const BLINK = { every: [2.2, 5], time: .3, stars: [6, 9] };
+  const BLINK = { every: [2.2, 5], time: .3, stars: [5, 13], size: [6, 2.5, 15] }   // size: 常见大小, 最小, 最大;
 
   const rand = (a, b) => a + Math.random() * (b - a);
+  // 自然的大小：多数偏小，偶尔冒出一颗大的
+  const natural = (mid, lo, hi) => Math.max(lo, Math.min(hi, mid * Math.exp((Math.random() + Math.random() + Math.random() - 1.5) * 1.5)));
   const bits = [];                       // 所有飘着的东西
-  const drop = { x: mouse.x, y: mouse.y }; // 上一颗星尘掉落的位置
   const vel = { x: 0, y: 0 }, was = { x: mouse.x, y: mouse.y }, look = { x: 0, y: 0 };
-  let hue = 0, idle = 0, blink = -1, nextBlink = 1.6, tilt = 0, wide = 0;
+  let blink = -1, nextBlink = 1.6, tilt = 0, wide = 0;
 
-  function dust(x, y, soft) {
-    const a = rand(0, 6.283), v = rand(.15, 1) * DUST.spread * (soft ? .5 : 1);
-    hue = (hue + 23) % 360;
-    bits.push({
-      x: x + rand(-4, 4), y: y + rand(-4, 4),
-      vx: Math.cos(a) * v + vel.x * DUST.carry * Math.random(), vy: Math.sin(a) * v + vel.y * DUST.carry * Math.random(),
-      age: 0, life: rand(...DUST.life), r: Math.random() < .35 ? rand(10, 16) : rand(3.5, 8),
-      hue: hue + rand(-15, 15), rot: rand(-.5, .5), spin: rand(-1.6, 1.6), seed: rand(0, 99)
+  // 看不见的骨架：一条会甩会摇的链子，星星都长在它上面
+  const J = 18, bone = Array.from({ length: J }, (_, i) => ({ x: mouse.x + i * 8, y: mouse.y + i * 3, px: mouse.x + i * 8, py: mouse.y + i * 3 }));
+  let stretch = 1, shed = 0;
+  const fluffAt = u => 2 + TAIL.fluff * Math.pow(Math.sin(Math.PI * Math.min(1, .05 + u * .93)), .85);
+  const fur = Array.from({ length: TAIL.stars }, () => ({
+    u: Math.pow(Math.random(), .85), side: (Math.random() + Math.random() + Math.random() - 1.5) * 1.25,
+    r: natural(4.2, 1.4, 12.5), lag: rand(.6, 1.25), seed: rand(0, 99), rot: rand(-.8, .8), x: mouse.x, y: mouse.y
+  })).sort((a, b) => a.u - b.u);
+
+  function moveTail(t, speed) {
+    stretch += (1 + Math.min(.7, speed / 1800) - stretch) * (1 - Math.exp(-DT * 6));
+    const gap = TAIL.length / (J - 1) * stretch, wag = calm.matches ? 0 : TAIL.wag;
+    bone.forEach((p, i) => {
+      if (!i) return;
+      const u = i / (J - 1), vx = (p.x - p.px) * TAIL.damping, vy = (p.y - p.py) * TAIL.damping;
+      p.px = p.x; p.py = p.y;
+      p.x += vx + .09 + Math.sin(t * TAIL.speed - u * 3.4) * wag * u;
+      p.y += vy + .2 * (1 - 1.75 * u) + Math.sin(t * TAIL.speed * .63 - u * 4.2 + 1) * wag * .7 * u;
     });
+    for (let n = 0; n < 12; n++) {
+      bone[0].x = mouse.x + 9; bone[0].y = mouse.y + 3;
+      for (let i = 1; i < J; i++) {
+        const a = bone[i - 1], b = bone[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || .001;
+        const k = (d - gap) / d, h = i === 1 ? 0 : .5;
+        a.x += dx * k * h; a.y += dy * k * h; b.x -= dx * k * (1 - h); b.y -= dy * k * (1 - h);
+      }
+    }
+    // 每颗星星追着骨架上自己的位置跑，越靠尾尖越慢半拍
+    fur.forEach(f => {
+      const q = f.u * (J - 1), i = Math.min(J - 2, Math.floor(q)), a = bone[i], b = bone[i + 1], m = q - i;
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = -(b.y - a.y) / d, ny = (b.x - a.x) / d;
+      const w = fluffAt(f.u) * (f.side + .22 * Math.sin(t * 2.6 + f.seed)), k = 1 - Math.exp(-DT * (42 - 26 * f.u) * f.lag);
+      f.x += (a.x + (b.x - a.x) * m + nx * w - f.x) * k;
+      f.y += (a.y + (b.y - a.y) * m + ny * w - f.y) * k;
+      f.hue = f.u * 300 + f.side * 22 - t * 50;
+    });
+    // 尾尖偶尔掉下一两颗
+    shed += (calm.matches ? 0 : .9 + speed / 45) * DT;
+    if (shed > 1) {
+      shed = 0;
+      const f = fur[Math.floor(rand(.6, 1) * fur.length)], a = rand(0, 6.283), v = rand(6, 26);
+      bits.push({ x: f.x, y: f.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: rand(.7, 1.5), r: natural(3, 1.4, 7), hue: f.hue, rot: f.rot, spin: rand(-1.5, 1.5), seed: f.seed });
+    }
   }
   function burst() {
-    const n = Math.round(rand(...BLINK.stars)), a0 = rand(0, 6.283);
+    const n = Math.round(rand(...BLINK.stars));
     for (let i = 0; i < n; i++) {
-      const a = a0 + i / n * 6.283 + rand(-.3, .3), v = rand(110, 250);
-      bits.push({ chrome: true, x: mouse.x + Math.cos(a) * 14, y: mouse.y + Math.sin(a) * 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60,
-        age: 0, life: rand(1.2, 2), r: rand(14, 27), rot: rand(0, 1.5), spin: rand(-3, 3), flip: rand(3, 7), seed: rand(0, 6) });
+      const a = rand(0, 6.283), r = natural(...BLINK.size), v = rand(50, 230) * Math.pow(6 / r, .35); // 小的飞得快，大的沉
+      bits.push({ chrome: true, x: mouse.x + Math.cos(a) * rand(4, 18), y: mouse.y + Math.sin(a) * rand(2, 9), vx: Math.cos(a) * v, vy: Math.sin(a) * v - rand(20, 90),
+        age: -rand(0, .16), life: rand(.7, 1.9), r, rot: rand(-1.2, 1.2), spin: rand(-1.4, 1.4), flip: rand(1.8, 7.5) * (Math.random() < .5 ? -1 : 1), seed: rand(0, 3) });
     }
   }
 
@@ -256,17 +293,8 @@ void main(){
     vel.x += ((mouse.x - was.x) / DT - vel.x) * k; vel.y += ((mouse.y - was.y) / DT - vel.y) * k;
     was.x = mouse.x; was.y = mouse.y;
 
-    // 沿着走过的路撒星尘
-    let dx = mouse.x - drop.x, dy = mouse.y - drop.y, d = Math.hypot(dx, dy);
-    if (d > DUST.every) {
-      const n = Math.min(40, Math.floor(d / DUST.every));
-      for (let i = 1; i <= n; i++) if (bits.length < 260) dust(drop.x + dx * i / n, drop.y + dy * i / n);
-      drop.x = mouse.x; drop.y = mouse.y; idle = 0;
-    }
+    moveTail(t, Math.hypot(vel.x, vel.y));
     if (!calm.matches) {
-      // 停着的时候也会轻轻冒几颗
-      idle += DT;
-      if (idle > .24) { idle = 0; const a = rand(0, 6.283); dust(mouse.x + Math.cos(a) * 20, mouse.y + Math.sin(a) * 12, true); }
       if (t > nextBlink) { blink = 0; nextBlink = t + (Math.random() < .2 ? .45 : rand(...BLINK.every)); }
     }
     if (blink >= 0) {
@@ -278,12 +306,13 @@ void main(){
     for (let i = bits.length - 1; i >= 0; i--) {
       const b = bits[i];
       b.age += DT;
+      if (b.age < 0) { b.x += vel.x * DT; b.y += vel.y * DT; continue; }
       if (b.age > b.life) { bits.splice(i, 1); continue; }
       const drag = Math.exp(-DT * (b.chrome ? 1.5 : 1.9));
       if (b.chrome) b.vy += 190 * DT;
       else {
-        b.vx += Math.sin(b.y * .021 + t * 1.4 + b.seed) * DUST.drift * DT;
-        b.vy += (Math.cos(b.x * .019 - t * 1.1 + b.seed) * DUST.drift - 14) * DT;
+        b.vx += Math.sin(b.y * .021 + t * 1.4 + b.seed) * 45 * DT;
+        b.vy += (Math.cos(b.x * .019 - t * 1.1 + b.seed) * 45 - 10) * DT;
       }
       b.vx *= drag; b.vy *= drag;
       b.x += b.vx * DT; b.y += b.vy * DT; b.rot += b.spin * DT;
@@ -323,15 +352,58 @@ void main(){
     ctx.fillStyle = `hsl(${b.hue},100%,94%)`; star(r * .62, .22); ctx.fill();
     ctx.restore();
   }
+
+  // ---- 液态铬星星 ----
+  // 真的算一个鼓起来的立体四角星，转半圈的每个角度各渲染一张，之后只贴图
+  const SPR = 60, TURN = 16, sprites = [];
+  const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k), ss = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+  function solid(x, y, z) {                // <0 在里面
+    const p = Math.pow(x * x + .0012, .3) + Math.pow(y * y + .0012, .3) - .13, a = Math.pow(p, 1.667);
+    return a * a + z * z * 7.5 - 1;
+  }
+  function sky(x, y) {                     // 铬面倒映的世界：上面天空，中间一道暗的地平线，下面淡紫的地
+    y += Math.sin(x * 4) * .1;
+    let c = lerp3([150, 178, 226], [250, 253, 255], ss(.75, .12, y));
+    c = lerp3([36, 40, 70], c, ss(-.06, .1, y));
+    return y > -.06 ? c : lerp3([36, 40, 70], lerp3([196, 172, 226], [255, 236, 246], ss(-.35, -.9, y)), ss(-.06, -.3, y));
+  }
+  function renderStar(i) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'), img = g.createImageData(c.width = SPR, c.height = SPR);
+    const th = i / TURN * Math.PI, C = Math.cos(th), Q = Math.sin(th);
+    const f = (x, y, z) => solid(x * C + z * Q, y, z * C - x * Q);
+    for (let py = 0; py < SPR; py++) for (let px = 0; px < SPR; px++) {
+      const x = ((px + .5) / SPR * 2 - 1) * 1.06, y = (1 - (py + .5) / SPR * 2) * 1.06;
+      let z = 1.05, hit = false;
+      for (; z > -1.05; z -= .07) if (f(x, y, z) < 0) { hit = true; break; }
+      if (!hit) continue;
+      let a = z, b = z + .07;
+      for (let k = 0; k < 6; k++) { const m = (a + b) / 2; f(x, y, m) < 0 ? a = m : b = m; }
+      const e = .03, F = f(x, y, a);
+      let nx = f(x + e, y, a) - F, ny = f(x, y + e, a) - F, nz = f(x, y, a + e) - F;
+      const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      let col = sky(2 * nz * nx, 2 * nz * ny * .8 + ny * .25);
+      const spec = Math.pow(Math.max(0, nx * -.42 + ny * .55 + nz * .72), 26);
+      col = lerp3(col, [255, 255, 255], Math.min(1, spec * 1.3));
+      img.data.set([...col, 255], (py * SPR + px) * 4);
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
   function drawChrome(b) {
-    const u = b.age / b.life, r = b.r * Math.min(1, u * 12) * Math.min(1, (1 - u) * 3);
+    if (sprites.length < TURN || b.age < 0) return;
+    const u = b.age / b.life, k = Math.min(1, u * 10), r = b.r * (k + .35 * Math.sin(k * Math.PI)) * Math.min(1, (1 - u) * 3) * 1.25;
     if (r < .5) return;
-    const f = Math.cos(b.age * b.flip + b.seed);        // 在空中翻转
-    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot); ctx.scale(Math.sign(f || 1) * Math.max(.4, Math.abs(f)), 1);
-    star(r + 1.3, .27); ctx.fillStyle = '#454c6e'; ctx.fill();
-    const o = f * r * .35;                               // 反光跟着翻转滑动
-    star(r, .27); ctx.fillStyle = ramp(-r * .6, -r + o, r * .6, r + o, [[0, '#ffffff'], [.36, '#dbe6fb'], [.49, '#93a4cd'], [.54, '#3a4268'], [.64, '#b5abd6'], [1, '#fbf1ff']]); ctx.fill();
-    star(r * .42, .14); ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill();
+    const a = (((b.age * b.flip + b.seed) / Math.PI) % 1 + 1) % 1;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+    ctx.drawImage(sprites[Math.floor(a * TURN)], -r, -r, r * 2, r * 2);
+    ctx.restore();
+  }
+
+  function drawFur(f, t) {
+    const r = f.r * (1 - .5 * f.u) * (.85 + .15 * Math.sin(t * 7 + f.seed * 5)) * 1.3;
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot + Math.sin(t * 1.7 + f.seed) * .35);
+    ctx.fillStyle = `hsl(${f.hue},84%,${60 + f.side * 6}%)`; star(r, .24); ctx.fill();
+    ctx.fillStyle = `hsl(${f.hue + 12},100%,93%)`; star(r * .5, .24); ctx.fill();
     ctx.restore();
   }
 
@@ -367,6 +439,7 @@ void main(){
   function draw(t) {
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     bits.forEach(b => b.chrome || drawDust(b, t));
+    for (let i = fur.length - 1; i >= 0; i--) drawFur(fur[i], t);
     drawEye(t);
     bits.forEach(b => b.chrome && drawChrome(b));
   }
@@ -382,6 +455,7 @@ void main(){
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
     while (acc >= DT) { time += DT; step(time); acc -= DT; }
+    if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); // 每帧算一张，不卡启动
     draw(time);
     if (U) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
