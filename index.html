@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails sparse grey dust and lint that only show in the light, and faint ghostly Chinese characters that are shadows in the sun and light in the shade. Small chrome butterflies flutter off and dissolve into the wall, their shadows last.">
+<meta name="claude:search" content="A full-screen empty wall lit through a large window, with swaying bamboo shadows and the soft focus and grain of an old home video. The light follows the visitor's own clock: pale mornings, golden afternoons, orange dusk, blue moonlight. The mouse cursor is a rainbow eye that scatters pearly down, faint ghostly Chinese characters, chrome stars and small chrome butterflies whose shadows last longest.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -24,8 +24,12 @@ uniform sampler2D M;   // R 字  G 发白的绒毛  B 影子和灰屑
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
-const vec3 SUN   = vec3(.95, .835, .71);  // 阳光的颜色
-const vec3 SHADE = vec3(.60, .575, .64);  // 阴影里墙的颜色
+uniform vec3 SUN;      // 此刻阳光（或月光）的颜色
+uniform vec3 SHADE;    // 此刻阴影里墙的颜色
+uniform vec3 SLANT;    // 光斜着的程度：横向, 纵向, 左右位置
+uniform vec2 CAST;     // 影子落下的方向 (px)
+uniform float HAZE;    // 影子虚的程度
+const vec2 WIN = vec2(.50, .435);         // 窗户大小
 const float FRINGE = .0022;               // 色散
 const float GRAIN  = .085;                // 颗粒
 
@@ -43,14 +47,17 @@ float leaf(vec2 u, float blur, vec3 ch){
   return dot(c, ch) / 6.;
 }
 float leaves(vec2 q){
-  float hang = clamp(.55 - q.y, 0., 1.1);              // 垂得越低，摆得越大
-  float gust = .45 + .9 * noise(vec2(T * .22, 4.));     // 一阵一阵的风
-  vec2 sway = vec2(sin(T*.75 + q.y*2.6 + q.x*1.4) * .034, sin(T*1.1 + q.x*5.) * .008) * hang * gust;
-  vec2 u = q + .5;
-  float near = smoothstep(.2, .75, leaf(u + sway, 1., vec3(1,0,0)));
-  float mid  = smoothstep(.08, .85, leaf(u + sway * .7 + vec2(.004 * sin(T*.5), 0.), 3.1, vec3(0,1,0)));
-  float far  = smoothstep(.22, .72, leaf(u + sway * .4, 4.2, vec3(0,0,1)));
-  return 1. - (1. - .74 * near) * (1. - .52 * mid) * (1. - .5 * far);
+  float up = clamp(q.y + .55, 0., 1.1);                 // 竹子从下往上，越高摆得越大
+  float gust = .4 + 1. * noise(vec2(T * .2, 4.));       // 一阵一阵的风
+  vec2 sway = vec2(sin(T*.62 + q.y*1.7) * .026 + sin(T*1.37 + q.y*3.1 + q.x*2.) * .009, sin(T*.9 + q.x*4.) * .006) * up * gust;
+  vec2 quiver = (vec2(noise(q * 11. + T * 1.1), noise(q * 11. - T * .9 + 7.)) - .5) * .0085 * gust;   // 每片叶子自己的颤
+  vec2 u = q * .92 + .5;
+  // 离墙近的清楚，远的虚；同一根枝条上也有近有远
+  float depth = noise(q * 2.3 + 3.);
+  float near = smoothstep(.10, .78, leaf(u + sway + quiver, .3 + 2.3 * depth * depth + HAZE, vec3(1,0,0)));
+  float mid  = smoothstep(.06, .86, leaf(u + sway * .75 + quiver * .7, 2.7 + depth + HAZE, vec3(0,1,0)));
+  float far  = smoothstep(.15, .8, leaf(u + sway * .45, 4.5 + HAZE * .5, vec3(0,0,1)));
+  return 1. - (1. - mix(.88, .66, depth) * near) * (1. - .56 * mid) * (1. - .42 * far);
 }
 float edge(float d, float s){ return smoothstep(-s, s, d); }
 float pane(vec2 q, vec2 b, float s){ return edge(b.x - abs(q.x), s) * edge(b.y - abs(q.y), s); }
@@ -58,20 +65,20 @@ float pane(vec2 q, vec2 b, float s){ return edge(b.x - abs(q.x), s) * edge(b.y -
 vec2 toWindow(vec2 uv){
   vec2 p = (uv - .5) * vec2(R.x / R.y, 1.);
   p /= clamp(R.x / R.y, .62, 1.25);
-  vec2 q = vec2(p.x + p.y * .42, p.y - p.x * .16);
-  q.x += sin(T * .025) * .06 + .02;
+  vec2 q = vec2(p.x + p.y * SLANT.x, p.y - p.x * SLANT.y);
+  q.x += sin(T * .025) * .03 + SLANT.z;
   return q;
 }
 float light(vec2 uv){
   vec2 q = toWindow(uv);
-  float s = .012 + .02 * clamp(.5 - q.y, 0., 1.);     // 越往下越虚
-  float w = pane(q, vec2(.36, .33), s);
-  w *= 1. - .92 * (1. - edge(abs(q.x) - .016, s * .8));        // 竖窗框
-  w *= 1. - .92 * (1. - edge(abs(q.y - .11) - .012, s * .8));  // 横窗框
+  float s = HAZE * .006 + .010 + .022 * clamp(.5 - q.y, 0., 1.);     // 越往下越虚
+  float w = pane(q, WIN, s);
+  w *= 1. - .92 * (1. - edge(abs(q.x) - .017, s * .8));        // 竖窗框
+  w *= 1. - .92 * (1. - edge(abs(q.y - .13) - .013, s * .8));  // 横窗框
   return w * (1. - leaves(q));
 }
 vec3 shadow(vec2 uv){
-  vec2 o = uv + vec2(-20., 26.) / R;   // 影子落在右下方
+  vec2 o = uv + vec2(-CAST.x, CAST.y) / R;
   vec4 a = vec4(0.);
   for (int i = 0; i < 8; i++) {
     float k = float(i) * .785;
@@ -97,19 +104,19 @@ void main(){
   ink = pow(ink, vec3(.8));
   L = L * (1. - .5 * ink) + ink * .33 * (1. - smoothstep(.38, .62, lit));
 
-  float glow = pane(toWindow(uv), vec2(.36, .33), .34);
+  float glow = pane(toWindow(uv), WIN, .34);
   vec3 col = SHADE * (.93 + .1 * noise(uv * vec2(R.x / R.y, 1.) * 2.3));
-  col = mix(col, SUN, L * .92) + vec3(.17, .115, .06) * glow;
+  col = mix(col, SUN, L * .92) + (SUN - SHADE) * vec3(.46, .44, .5) * glow;
   col *= .985 + .03 * noise(gl_FragCoord.xy * .06);   // 墙面
 
   // 灰尘：只有飘在光里才看得见
   vec3 mote = texture2D(M, uv).rgb;
   // 绒毛：白里透一点珍珠色，颜色随位置和时间慢慢变
   vec3 pearl = .5 + .5 * cos(6.283 * (uv.x * 2.6 + uv.y * 1.9 + T * .035 + vec3(0., .33, .67)));
-  col = mix(col, mix(vec3(1., .985, .965), vec3(.70) + pearl * .36, .58), min(.94, mote.g * 2.) * smoothstep(.04, .45, lit));
+  col = mix(col, mix(vec3(1.), SUN * 1.12 + .06, .8) * mix(vec3(1., .985, .965), vec3(.70) + pearl * .36, .58), min(.94, mote.g * 2.) * smoothstep(.04, .45, lit));
 
   vec4 r = texture2D(C, uv - vec2(1.1, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1, 0.) / R);
-  col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr);
+  col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr) * min(vec3(1.), mix(vec3(1.), SUN + .16, .6));
 
   vec2 v = uv - .5;
   col *= 1. - .55 * dot(v, v);
@@ -121,47 +128,93 @@ void main(){
 </script>
 <script>
 {
-  // ---- 叶子剪影 ----
-  // 垂下来的羽状枝条，每根细茎两侧长满小叶
+  // ---- 一天的光 ----
+  // 每个钟点：阳光颜色, 阴影颜色, 光的斜度 [横, 纵, 左右], 影子方向 [x, y], 虚实
+  const DAY = [
+    [0,    [.31, .365, .51], [.115, .12, .205], [-.10, .03, .02],  [-9, 26],  1.0],   // 深夜，月光
+    [4.5,  [.30, .35, .49], [.12, .125, .21],    [-.30, -.05, .03], [-16, 26], 1.1],
+    [6,    [.62, .56, .70], [.32, .33, .45],    [-.62, -.20, .0],  [-30, 17], .7],    // 天亮前
+    [7.5,  [.98, .80, .72], [.52, .52, .64],    [-.58, -.20, .0],  [-28, 19], .15],   // 清晨，粉
+    [10,   [.95, .90, .82], [.625, .635, .70],  [-.34, -.12, .0],  [-19, 26], 0],     // 上午，偏白
+    [12.5, [.96, .885, .78], [.635, .62, .675], [.04, .0, .0],     [3, 31],   0],     // 正午
+    [15,   [.95, .835, .71], [.60, .575, .64],  [.38, .14, .01],   [19, 26],  0],     // 下午
+    [17.5, [.955, .70, .515], [.52, .455, .54],    [.58, .21, .02],   [28, 19],  .1],    // 傍晚，橘
+    [19,   [.76, .47, .42], [.37, .31, .42],   [.70, .25, .02],   [33, 15],  .4],    // 日落
+    [20.3, [.38, .35, .49], [.20, .185, .30], [.52, .16, .02],   [24, 21],  1.2],   // 天黑了
+    [22,   [.31, .365, .51], [.115, .12, .205], [.16, .06, .02],   [8, 26],   1.0],
+    [24,   [.31, .365, .51], [.115, .12, .205], [-.10, .03, .02],  [-9, 26],  1.0]
+  ];
+  function lightAt(h) {
+    let i = 0; while (i < DAY.length - 2 && h >= DAY[i + 1][0]) i++;
+    const a = DAY[i], b = DAY[i + 1], k = (h - a[0]) / (b[0] - a[0]), e = k * k * (3 - 2 * k), m = (p, q) => p.map((v, n) => v + (q[n] - v) * e);
+    return { sun: m(a[1], b[1]), shade: m(a[2], b[2]), slant: m(a[3], b[3]), cast: m(a[4], b[4]), haze: a[5] + (b[5] - a[5]) * e };
+  }
+  // 访客自己的钟；网址后面加 ?t=18.5 可以偷看别的钟点，?t=day 一分钟看完一天
+  const ask = new URLSearchParams(location.search).get('t');
+  function clock() {
+    if (ask === 'day') return (performance.now() / 2500 + 5) % 24;
+    if (ask && +ask >= 0) return +ask % 24;
+    const d = new Date(); return d.getHours() + d.getMinutes() / 60;
+  }
+  let sky3 = lightAt(clock()), checked = 0;
+
+  // ---- 竹影 ----
   function drawLeaves() {
     const N = 1024, c = document.createElement('canvas'), g = c.getContext('2d');
     c.width = c.height = N;
     g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
     g.globalCompositeOperation = 'lighter';
     g.lineCap = 'round';
-    let seed = 11;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const blade = (x, y, a, len, wide) => {
-      const dx = Math.cos(a), dy = Math.sin(a), w = len * wide;
+    let seed = 23;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, span = (a, b) => a + rnd() * (b - a);
+    // 竹叶：靠近叶柄四分之一处最宽，后面拖一条长长的尖，整片微微下弯
+    const blade = (x, y, a, len, wide, bend) => {
+      const at = (u, w) => { const t = a + bend * u, r = len * u; return [x + Math.cos(a + bend * u * .5) * r - Math.sin(t) * w, y + Math.sin(a + bend * u * .5) * r + Math.cos(t) * w]; };
+      const W = u => len * wide * .5 * Math.pow(Math.sin(Math.PI * Math.pow(u, .62)), .85) * (1 - u * .25);
       g.beginPath(); g.moveTo(x, y);
-      g.bezierCurveTo(x + dx*len*.25 - dy*w, y + dy*len*.25 + dx*w, x + dx*len*.7 - dy*w*.8, y + dy*len*.7 + dx*w*.8, x + dx*len, y + dy*len);
-      g.bezierCurveTo(x + dx*len*.7 + dy*w*.8, y + dy*len*.7 - dx*w*.8, x + dx*len*.25 + dy*w, y + dy*len*.25 - dx*w, x, y);
-      g.fill();
+      for (let i = 1; i <= 14; i++) g.lineTo(...at(i / 14, W(i / 14)));
+      for (let i = 13; i > 0; i--) g.lineTo(...at(i / 14, -W(i / 14)));
+      g.closePath(); g.fill();
     };
-    const frond = (x, y, a, len, size, color) => {
-      g.fillStyle = g.strokeStyle = color;
-      const n = Math.round(len / (size * .56)), st = len / n, turn = (Math.PI / 2 - a) / n * (.7 + rnd() * .5);
-      for (let i = 0; i <= n; i++) {
-        const u = i / n, L = size * Math.pow(Math.sin(Math.PI * (.14 + u * .8)), .7);
-        if (i > 1) for (const side of [-1, 1])
-          if (rnd() > .05) blade(x, y, a + side * (1.12 - u * .5) + (rnd() - .5) * .28, L * (.85 + rnd() * .3), .2);
-        const nx = x + Math.cos(a) * st, ny = y + Math.sin(a) * st;
-        g.lineWidth = size * .075 * (1.3 - u);
-        g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
-        x = nx; y = ny; a += turn;
+    // 一簇：三到六片从同一点散开，多半朝下，有的正对着光、有的侧着只剩一条
+    const spray = (x, y, dir, size) => {
+      const n = Math.floor(span(2, 5.4)), fan = span(.7, 1.25);
+      for (let i = 0; i < n; i++) {
+        const edgeOn = rnd() < .22;
+        blade(x + span(-3, 3), y + span(-3, 3), dir + ((i + .5) / n - .5) * fan * 1.5 + span(-.17, .17), size * span(.5, 1.12), edgeOn ? span(.03, .06) : span(.1, .155), span(-.12, .4) * (Math.cos(dir) > 0 ? 1 : -1));
       }
-      blade(x, y, a, size * .5, .17);
     };
-    // 近：三四根看得清的长枝，从右上角垂下来
-    [[1010, 60, 2.95, 620, 92], [900, 20, 2.3, 690, 98], [1040, 300, 2.8, 520, 86], [600, 90, 2.5, 300, 70]].forEach(f => frond(...f, '#f00'));
-    // 中：虚一些的一层
-    for (let i = 0; i < 5; i++) frond(560 + rnd() * 500, 20 + rnd() * 330, 1.9 + rnd() * .9, 300 + rnd() * 260, 70 + rnd() * 30, '#0f0');
-    // 远：树冠，只剩一团团光斑
-    g.fillStyle = '#00f';
-    for (let i = 0; i < 330; i++) {
-      const x = N * (1.05 - Math.pow(rnd(), 1.5) * 1.05), y = N * Math.pow(rnd(), 1.3) * (.35 + .75 * x / N);
-      blade(x, y, rnd() * 6.28, 45 + rnd() * 50, .3);
-    }
+    const twig = (x, y, a, len, size, thick) => {
+      const n = 12, st = len / n, side = Math.cos(a) > 0 ? 1 : -1;
+      for (let i = 0; i <= n; i++) {
+        const u = i / n, nx = x + Math.cos(a) * st, ny = y + Math.sin(a) * st;
+        g.lineWidth = Math.max(1, thick * (1 - u * .75)); g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        x = nx; y = ny; a += side * (.018 + u * .05) + span(-.05, .05);          // 被叶子压弯
+        if (i > 2 && i % 2 && rnd() < .72) { const e = a + (rnd() < .6 ? side : -side) * span(.35, .8), l = span(14, 46); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(e) * l, y + Math.sin(e) * l); g.stroke(); spray(x + Math.cos(e) * l, y + Math.sin(e) * l, e + side * span(.1, .5), size * span(.55, .9)); }
+      }
+      spray(x, y, a + side * span(0, .35), size);
+    };
+    const cane = (x, y, a, len, thick, size, busy) => {
+      let flip = rnd() < .5 ? 1 : -1, gone = 0;
+      while (gone < len) {
+        const seg = span(95, 150) * (thick > 9 ? 1.15 : .9), ex = x + Math.cos(a) * seg, ey = y + Math.sin(a) * seg;
+        g.lineCap = 'butt'; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.lineTo(ex - Math.cos(a) * 3.5, ey - Math.sin(a) * 3.5); g.stroke();   // 竹节之间留一道缝
+        g.lineWidth = thick * 1.28; g.beginPath(); g.moveTo(ex - Math.cos(a) * 8, ey - Math.sin(a) * 8); g.lineTo(ex - Math.cos(a) * 3.5, ey - Math.sin(a) * 3.5); g.stroke();
+        g.lineCap = 'round';
+        x = ex; y = ey; gone += seg; flip *= -1; a += span(-.028, .028);
+        if (rnd() < busy) twig(x, y, a + flip * span(.45, .95), span(170, 340), size, Math.max(1.6, thick * .28));
+        if (rnd() < busy * .45) twig(x, y, a - flip * span(.5, 1), span(100, 220), size * .85, Math.max(1.4, thick * .22));
+        thick *= .955;
+      }
+    };
+    const ink = k => { g.fillStyle = g.strokeStyle = k; };
+    ink('#f00');                                                                   // 近处：右边一根竿，右上角探进来几枝
+    cane(842, 1060, -1.60, 1150, 14, 104, .9);
+    twig(1045, 40, 2.75, 420, 128, 4.5); twig(1040, 235, 2.95, 300, 116, 3.6); twig(705, -15, 2.1, 250, 112, 3.4);
+    ink('#0f0');                                                                   // 中间：几根虚一些的
+    cane(955, 1060, -1.52, 1150, 20, 135, .8); cane(612, 1060, -1.66, 1150, 13, 120, .62); cane(212, 1060, -1.5, 1150, 11, 112, .34);
+    ink('#00f');                                                                   // 远处：只剩明暗
+    for (let i = 0; i < 74; i++) { const x = N * (1.05 - Math.pow(rnd(), 1.45) * 1.05); spray(x, N * Math.pow(rnd(), 1.25) * (.4 + .65 * x / N), span(.4, 2.7), span(100, 170)); }
     return c;
   }
 
@@ -214,6 +267,7 @@ void main(){
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T'), TINT: gl.getUniformLocation(prog, 'TINT') };
+      for (const k of ['SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
     }
   }
   if (!U) scene.replaceWith(cv); // 没有 WebGL 时只显示光标
@@ -493,7 +547,7 @@ void main(){
       const u = m.still ? .3 : m.age / m.life, a = (m.still ? .6 : Math.min(1, m.age * 8) * Math.min(1, (1 - u) * 2.5)) * m.dim;
       if (m.fluff) {
         const S = m.fluff * 2, sway = Math.sin(t * m.beat + m.phase), far = 4 + m.fluff * .4, breath = .62 + .38 * Math.sin(t * m.beat * .9 + m.phase * 3), k = tufts[m.kind];
-        for (const [img, x, y, o] of [[k.shade, far, far * 1.3, .4], [k.hair, 0, 0, breath]]) {
+        for (const [img, x, y, o] of [[k.shade, far * sky3.cast[0] / 22, far * sky3.cast[1] / 22, .4], [k.hair, 0, 0, breath]]) {
           air.save(); air.translate(m.x + x, m.y + y); air.rotate(m.rot); air.scale(1 + sway * .09, 1 - sway * .09);   // 被气流轻轻捏一下
           air.globalAlpha = a * o; air.drawImage(img, -S / 2, -S / 2, S, S); air.restore();
         }
@@ -608,7 +662,7 @@ void main(){
     const a = shadowOf(f) - solidity(f) * .45;                              // 金属还在时，它自己已经有一部分影子
     if (!shade || a < .01) return;
     const k = defocusScale(f);
-    air.save(); air.translate(f.x + 20, f.y + 26); air.rotate(f.rot); air.scale(k, k); air.globalAlpha = a;
+    air.save(); air.translate(f.x + sky3.cast[0], f.y + sky3.cast[1]); air.rotate(f.rot); air.scale(k, k); air.globalAlpha = a;
     pose(air, f, shade); air.restore();
   }
   const defocusScale = f => 1 + .25 * ss(.5, 1, f.age / f.life);            // 影子最后化开变大
@@ -670,6 +724,7 @@ void main(){
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
     while (acc >= DT) { time += DT; step(time); acc -= DT; }
+    if (now - checked > 500 || !checked) { checked = now; sky3 = lightAt(clock()); }
     if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); else if (wings.length < WF) wings.push(renderWing(wings.length)); // 每帧算一张，不卡启动
     draw(time);
     if (U) {
@@ -679,6 +734,8 @@ void main(){
       gl.activeTexture(gl.TEXTURE0);
       gl.uniform1f(U.T, calm.matches ? 8 : (now / 1000) % 3600);
       gl.uniform1f(U.TINT, .4);
+      gl.uniform3fv(U.SUN, sky3.sun); gl.uniform3fv(U.SHADE, sky3.shade); gl.uniform3fv(U.SLANT, sky3.slant);
+      gl.uniform2f(U.CAST, sky3.cast[0], sky3.cast[1]); gl.uniform1f(U.HAZE, sky3.haze);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     requestAnimationFrame(frame);
