@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails gold dust that only shows in the light, and drifting Chinese characters that are shadows in the sun and light in the shade.">
+<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails sparse grey dust and lint that only show in the light, and faint ghostly Chinese characters that are shadows in the sun and light in the shade.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -20,7 +20,7 @@ uniform vec2 R;        // 画布大小
 uniform float T;       // 秒
 uniform sampler2D C;   // 光标和尾巴
 uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
-uniform sampler2D M;   // R 字  G 灰尘  B 灰尘的反光
+uniform sampler2D M;   // R 字  G 灰屑  B 发白的浮尘
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
@@ -93,8 +93,8 @@ void main(){
   // 字：落在光里是影子，落在暗处变成光
   float lit = (lr + lb) * .5;
   vec3 ink = vec3(texture2D(M, uv - vec2(1.2, 0.) / R).r, texture2D(M, uv).r, texture2D(M, uv + vec2(1.2, 0.) / R).r);
-  ink = pow(ink, vec3(.72));
-  L = L * (1. - .97 * ink) + ink * .85 * (1. - smoothstep(.38, .62, lit));
+  ink = pow(ink, vec3(.8));
+  L = L * (1. - .74 * ink) + ink * .5 * (1. - smoothstep(.38, .62, lit));
 
   float glow = pane(toWindow(uv), vec2(.36, .33), .34);
   vec3 col = SHADE * (.93 + .1 * noise(uv * vec2(R.x / R.y, 1.) * 2.3));
@@ -104,8 +104,8 @@ void main(){
   // 灰尘：只有飘在光里才看得见
   vec3 mote = texture2D(M, uv).rgb;
   float inLight = smoothstep(.22, .75, lit);
-  col = mix(col, vec3(.90, .56, .16), min(1., mote.g) * inLight * .9);
-  col += vec3(.75, .62, .45) * mote.b * inLight;
+  col = mix(col, vec3(.44, .375, .35), min(1., mote.g) * inLight * .62);
+  col = mix(col, vec3(.99, .95, .88), min(1., mote.b) * inLight * .55);
 
   vec4 r = texture2D(C, uv - vec2(1.1, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1, 0.) / R);
   col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr);
@@ -247,19 +247,21 @@ void main(){
 
   // ---- 可以随便调的参数 ----
   const MOTES = {
-    every: [1.7, .4, 8],   // 每走多少像素扬起一粒：常见, 最密, 最疏
-    size: [.95, .45, 2.2],  // 半径
+    every: [8, 1.5, 34],   // 每走多少像素扬起一粒：常见, 最密, 最疏
+    size: [.8, .4, 1.7],    // 半径
     width: 6,              // 离路线多远以内
-    life: [1.4, 3.6],      // 飘多久 (秒)
-    around: 130            // 空气里本来就有的灰尘
+    life: [2.4, 6],        // 飘多久 (秒)
+    lint: .16,             // 有多少是细绒毛
+    pale: .3,              // 有多少是发白的
+    around: 48             // 空气里本来就有的灰尘
   };
   const WORDS = {
-    every: [33, 23, 60],   // 两个字的间距
-    size: [23, 15, 36],    // 字号
+    every: [25, 17, 52],   // 两个字的间距
+    size: [14, 10, 20],     // 字号
     life: [3, 5.4],        // 留多久 (秒)
-    blurry: .42,           // 有多少是虚的
-    stray: .22,            // 有多少是走散的单字
-    // 沿着路一个字一个字地掉，顺着看能读出来
+    blurry: .55,           // 有多少是虚的
+    whole: .02,            // 每次起头，有多大机会漏出一整句
+    scrap: .16,            // 有多大机会漏出两三个连着的字，其余全是散字
     lines: ['别处也有下午', '光走得很慢', '窗户记得你', '把门留着', '你刚才来过吗', '风替你翻了一页', '我把夏天放在这里了', '再待一会儿', '这里还是白天', '有人在院子里叫你', '灰尘也在晒太阳', '回去的路很亮'],
     strays: '梦窗风慢远空夏叶昨醒旧蝉云门影静'
   };
@@ -278,19 +280,26 @@ void main(){
   const motes = [], glyphs = [];
   const newMote = (x, y, still) => ({
     x, y, still, vx: rand(-9, 9), vy: rand(-9, 7), age: still ? rand(0, 9) : 0, life: still ? Infinity : rand(...MOTES.life),
-    r: natural(...MOTES.size), soft: Math.random() < .16 ? rand(3, 6.5) : 0, phase: rand(0, 6.283), beat: rand(.8, 3.6), dim: rand(.45, 1)
+    r: natural(...MOTES.size), soft: Math.random() < .1 ? rand(2.5, 5) : 0, lint: Math.random() < MOTES.lint ? rand(3, 9) : 0, bend: rand(-.9, .9), rot: rand(0, 6.283), spin: rand(-.5, .5), pale: Math.random() < MOTES.pale, phase: rand(0, 6.283), beat: rand(.3, 1.4), dim: rand(.3, .95)
   });
   for (let i = 0; i < MOTES.around; i++) motes.push(newMote(rand(0, innerWidth), rand(0, innerHeight), true));
 
-  // 下一个该掉的字
-  let line = '', at = 0, lastLine = -1;
+  // 下一个该掉的字：多半是散的，像没记全的梦
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const loose = [...WORDS.lines.join(''), ...WORDS.strays, ...WORDS.strays];
+  let line = '', at = 0, ended = false;
   function nextChar() {
-    if (Math.random() < WORDS.stray) return WORDS.strays[Math.floor(rand(0, WORDS.strays.length))];
+    ended = false;
     if (at >= line.length) {
-      let k; do k = Math.floor(rand(0, WORDS.lines.length)); while (k === lastLine);
-      lastLine = k; line = WORDS.lines[k]; at = 0;
+      const p = Math.random(), src = pick(WORDS.lines);
+      if (p < WORDS.whole) line = src;
+      else if (p < WORDS.whole + WORDS.scrap) { const n = Math.random() < .7 ? 2 : 3, k = Math.floor(Math.random() * (src.length - n + 1)); line = src.slice(k, k + n); }
+      else line = pick(loose);
+      at = 0;
     }
-    return line[at++];
+    const ch = line[at++];
+    ended = at >= line.length && line.length > 3;
+    return ch;
   }
   let toMote = 0, toWord = 26;
   // 沿着真实路线撒，甩得再快也不会断
@@ -303,12 +312,12 @@ void main(){
         m.vx += vel.x * .035 * Math.random(); m.vy += vel.y * .035 * Math.random();
         motes.push(m);
       }
-      for (; toWord <= d; toWord += at === line.length ? rand(80, 130) : natural(...WORDS.every)) {
+      for (; toWord <= d; toWord += ended ? rand(80, 130) : natural(...WORDS.every)) {
         if (glyphs.length > 46) glyphs.shift();
         const k = toWord / d;
         glyphs.push({
           ch: nextChar(), x: drop.x + dx * k + bell() * 5, y: drop.y + dy * k + bell() * 8, age: 0, life: rand(...WORDS.life),
-          size: natural(...WORDS.size), blur: Math.random() < WORDS.blurry ? rand(.5, 1.45) : rand(0, .2), rot: bell() * .2, spin: rand(-.05, .05), dim: rand(.78, 1)
+          size: natural(...WORDS.size), blur: Math.random() < WORDS.blurry ? rand(.5, 1.45) : rand(0, .2), rot: bell() * .2, spin: rand(-.05, .05), dim: rand(.55, 1), gx: rand(3, 8) * (Math.random() < .5 ? -1 : 1), gy: rand(-3, 3)
         });
       }
       toMote -= d; toWord -= d;
@@ -324,13 +333,13 @@ void main(){
       if (m.age > m.life) { motes.splice(i, 1); continue; }
       if (calm.matches && m.still) continue;
       // 同一阵风，加上每粒自己的小打转
-      const wx = Math.sin(t * .5 + m.y * .007) * 9 + Math.sin(t * m.beat + m.phase) * 6, wy = Math.cos(t * .37 + m.x * .006) * 6 + Math.cos(t * m.beat * .8 + m.phase) * 5 - 2;
+      const wx = Math.sin(t * .5 + m.y * .007) * 9 + Math.sin(t * m.beat + m.phase) * 6, wy = Math.cos(t * .37 + m.x * .006) * 6 + Math.cos(t * m.beat * .8 + m.phase) * 4 + 5;
       m.vx += (wx - m.vx) * DT * 1.7; m.vy += (wy - m.vy) * DT * 1.7;
       if (push > .02) {                                   // 眼睛经过会把灰尘搅起来
         const dx = m.x - mouse.x, dy = m.y - mouse.y, d = dx * dx + dy * dy;
         if (d < 6400) { const f = (1 - d / 6400) * push * 900 * DT, l = Math.sqrt(d) || 1; m.vx += (dx / l - dy / l * .8) * f; m.vy += (dy / l + dx / l * .8) * f; }
       }
-      m.x += m.vx * DT; m.y += m.vy * DT;
+      m.x += m.vx * DT; m.y += m.vy * DT; m.rot += m.spin * DT;
       if (m.still) { m.x = (m.x + innerWidth + 20) % (innerWidth + 20); m.y = (m.y + innerHeight + 20) % (innerHeight + 20); }
     }
     for (let i = glyphs.length - 1; i >= 0; i--) {
@@ -419,14 +428,19 @@ void main(){
       air.save(); air.translate(g.x, g.y); air.rotate(g.rot);
       air.globalAlpha = a * (1 - (f - k)); air.drawImage(glyph(g.ch)[k], -S / 2, -S / 2, S, S);
       if (k < 2) { air.globalAlpha = a * (f - k); air.drawImage(glyph(g.ch)[k + 1], -S / 2, -S / 2, S, S); }
+      air.globalAlpha = a * .38; air.drawImage(glyph(g.ch)[1], -S / 2 + g.gx * (.5 + u), -S / 2 + g.gy, S, S);   // 重影，越久错得越开
       air.restore();
     }
     for (const m of motes) {
       const u = m.still ? .3 : m.age / m.life, a = (m.still ? .6 : Math.min(1, m.age * 8) * Math.min(1, (1 - u) * 2.5)) * m.dim;
-      const glint = Math.pow(.5 + .5 * Math.sin(m.age * m.beat * 2.2 + m.phase), 7);      // 转到某个角度才闪一下
-      if (m.soft) { air.globalAlpha = a * .3; air.fillStyle = '#0f0'; air.beginPath(); air.arc(m.x, m.y, m.soft, 0, 7); air.fill(); continue; }
-      air.globalAlpha = a; air.fillStyle = '#0f0'; air.beginPath(); air.arc(m.x, m.y, m.r, 0, 7); air.fill();
-      if (glint > .1) { air.globalAlpha = a * glint; air.fillStyle = '#00f'; air.beginPath(); air.arc(m.x, m.y, m.r * 1.5, 0, 7); air.fill(); }
+      air.globalAlpha = a; air.fillStyle = air.strokeStyle = m.pale ? '#00f' : '#0f0';
+      if (m.lint) {                                       // 一小截弯弯的绒毛
+        const c = Math.cos(m.rot), n = Math.sin(m.rot), l = m.lint;
+        air.lineWidth = .8; air.lineCap = 'round'; air.beginPath(); air.moveTo(m.x - c * l, m.y - n * l);
+        air.quadraticCurveTo(m.x - n * l * m.bend, m.y + c * l * m.bend, m.x + c * l, m.y + n * l); air.stroke(); continue;
+      }
+      if (m.soft) { air.globalAlpha = a * .22; air.beginPath(); air.arc(m.x, m.y, m.soft, 0, 7); air.fill(); continue; }
+      air.beginPath(); air.ellipse(m.x, m.y, m.r * 1.35, m.r * .75, m.rot, 0, 7); air.fill();
     }
   }
 
