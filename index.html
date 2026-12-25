@@ -160,10 +160,13 @@ void main(){
   }
 
   // 光标和尾巴先画在这张看不见的画布上，再交给着色器一起变成"录像"
-  const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
   const scene = document.getElementById('scene');
   const gl = scene.getContext('webgl', { antialias: false, alpha: false });
-  let U = null;
+  let U = null, quality = 1;
+  // 显卡把画面收走时不要僵在那里，恢复后重新开始
+  scene.addEventListener('webglcontextlost', e => { e.preventDefault(); U = null; });
+  scene.addEventListener('webglcontextrestored', () => location.reload());
   if (gl) {
     const make = (type, src) => {
       const sh = gl.createShader(type);
@@ -220,7 +223,7 @@ void main(){
   });
 
   function resize() {
-    const d = U ? Math.min(1, 1400 / innerWidth) : devicePixelRatio || 1; // 分辨率故意低一点，像录像
+    const d = U ? Math.min(1, 1400 / innerWidth) * quality : devicePixelRatio || 1; // 分辨率故意低一点，像录像
     cv.width = innerWidth * d;
     cv.height = innerHeight * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -405,8 +408,12 @@ void main(){
 
   // 固定步长，60Hz 和 144Hz 屏幕手感一致
   const DT = 1 / 120;
-  let last = performance.now(), acc = 0, time = 0;
+  let last = performance.now(), acc = 0, time = 0, slow = 0;
   function frame(now) {
+    // 连续太慢就降低分辨率，保证能动
+    const gap = now - last;
+    if (gap < 1000) slow = gap > 45 ? slow + 1 : Math.max(0, slow - 1);
+    if (U && slow > 12 && quality > .45) { quality *= .8; slow = 0; resize(); }
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
     while (acc >= DT) { time += DT; step(time); acc -= DT; }
