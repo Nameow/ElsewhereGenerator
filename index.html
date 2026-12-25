@@ -21,6 +21,8 @@ uniform float T;       // 秒
 uniform sampler2D C;   // 光标和尾巴
 uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
 uniform sampler2D M;   // R 字  G 发白的绒毛  B 影子和灰屑
+uniform float RT;      // 真实的秒数（T 是画面里的时间，会卡）
+uniform vec4 TAPE;     // 磁带毛病：横线位置, 横线强度, 错位, 跳动
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
@@ -29,7 +31,7 @@ uniform vec3 SHADE;    // 此刻阴影里墙的颜色
 uniform vec3 SLANT;    // 光斜着的程度：横向, 纵向, 左右位置
 uniform vec2 CAST;     // 影子落下的方向 (px)
 uniform float HAZE;    // 影子虚的程度
-const vec2 WIN = vec2(.50, .435);         // 窗户大小
+const vec2 WIN = vec2(.60, .53);          // 窗户大小
 const float FRINGE = .0022;               // 色散
 const float GRAIN  = .085;                // 颗粒
 
@@ -49,13 +51,12 @@ float leaf(vec2 u, float blur, vec3 ch){
 float leaves(vec2 q){
   float up = clamp(q.y + .55, 0., 1.1);                 // 竹子从下往上，越高摆得越大
   float gust = .4 + 1. * noise(vec2(T * .2, 4.));       // 一阵一阵的风
-  vec2 sway = vec2(sin(T*.62 + q.y*1.7) * .026 + sin(T*1.37 + q.y*3.1 + q.x*2.) * .009, sin(T*.9 + q.x*4.) * .006) * up * gust;
-  vec2 quiver = (vec2(noise(q * 11. + T * 1.1), noise(q * 11. - T * .9 + 7.)) - .5) * .0085 * gust;   // 每片叶子自己的颤
-  vec2 u = q * .92 + .5;
+  vec2 sway = vec2(sin(T*.62) * .024 + sin(T*1.37 + 1.) * .009, 0.) * up * up * gust;   // 整根一起弯，不扭
+  vec2 u = q * .80 + .5;
   // 离墙近的清楚，远的虚；同一根枝条上也有近有远
   float depth = noise(q * 2.3 + 3.);
-  float near = smoothstep(.10, .78, leaf(u + sway + quiver, .3 + 2.3 * depth * depth + HAZE, vec3(1,0,0)));
-  float mid  = smoothstep(.06, .86, leaf(u + sway * .75 + quiver * .7, 2.7 + depth + HAZE, vec3(0,1,0)));
+  float near = smoothstep(.10, .78, leaf(u + sway, .3 + 2.3 * depth * depth + HAZE, vec3(1,0,0)));
+  float mid  = smoothstep(.06, .86, leaf(u + sway * .7 + vec2(sin(T*.8 + 2.) * .006 * up, 0.), 2.7 + depth + HAZE, vec3(0,1,0)));
   float far  = smoothstep(.15, .8, leaf(u + sway * .45, 4.5 + HAZE * .5, vec3(0,0,1)));
   return 1. - (1. - mix(.88, .66, depth) * near) * (1. - .56 * mid) * (1. - .42 * far);
 }
@@ -73,8 +74,8 @@ float light(vec2 uv){
   vec2 q = toWindow(uv);
   float s = HAZE * .006 + .010 + .022 * clamp(.5 - q.y, 0., 1.);     // 越往下越虚
   float w = pane(q, WIN, s);
-  w *= 1. - .92 * (1. - edge(abs(q.x) - .017, s * .8));        // 竖窗框
-  w *= 1. - .92 * (1. - edge(abs(q.y - .13) - .013, s * .8));  // 横窗框
+  w *= 1. - .92 * (1. - edge(abs(q.x) - .019, s * .8));        // 竖窗框
+  w *= 1. - .92 * (1. - edge(abs(q.y - .15) - .0145, s * .8));  // 横窗框
   return w * (1. - leaves(q));
 }
 vec3 shadow(vec2 uv){
@@ -89,9 +90,19 @@ vec3 shadow(vec2 uv){
 }
 void main(){
   vec2 uv = gl_FragCoord.xy / R;
-  float fr = floor(T * 24.);
-  // 磁带：每行轻微抖动
-  uv.x += (h(vec2(floor(gl_FragCoord.y / 2.), fr)) - .5) * .9 / R.x + sin(uv.y * 9. + T * 1.7) * .35 / R.x;
+  float fr = floor(RT * 24.);
+  // ---- 老录像带 ----
+  float row = h(vec2(floor(gl_FragCoord.y / 2.), fr));
+  float d = uv.y - TAPE.x;
+  float line = exp(-d * d / .00011) * TAPE.y;                        // 那条滚过去的横线
+  float wake = smoothstep(.085, 0., abs(d)) * TAPE.y;                // 横线上下被它拖歪的地方
+  float block = h(vec2(floor(uv.y * 11. + h(vec2(fr, 1.)) * 11.), fr));
+  uv.x += (row - .5) * .7 / R.x;
+  uv.x += line * (row - .5) * .09 + wake * (row * .35 + .65) * .011 * sign(d);
+  uv.x += step(.6, block) * (block - .8) * TAPE.z;                   // 整块整块地错开
+  uv.y += TAPE.w;                                                    // 画面跳一下
+  float foot = 1. - smoothstep(0., 1., gl_FragCoord.y / (R.y * .012));
+  uv.x += foot * (.012 + row * .02);                                 // 磁带最底下那一条总是歪的
 
   vec2 off = vec2(FRINGE * (.6 + 1.6 * abs(uv.x - .5)), 0.);
   float lr = light(uv - off), lb = light(uv + off);
@@ -123,6 +134,10 @@ void main(){
   col *= 1. + (h(vec2(fr, 3.)) - .5) * .014;                      // 曝光微闪
   col += (h(floor(gl_FragCoord.xy / 1.5) + fract(fr * .137) * 91.) - .5) * GRAIN;
   col *= .985 + .015 * sin(gl_FragCoord.y * 2.1);                 // 扫描线
+  float snow = step(.5, h(vec2(floor(gl_FragCoord.x / (2. + 7. * row)), floor(gl_FragCoord.y / 1.5) + fr * 7.)));
+  col = mix(col, vec3(dot(col, vec3(.33, .5, .17))), clamp(wake * .55 + TAPE.z * 4., 0., .7));   // 出毛病时颜色也掉
+  col += (vec3(.95, .93, 1.) - col) * line * snow * (.12 + .75 * smoothstep(.3, .75, noise(vec2(uv.x * 5. + fr * 3.7, fr)))) - vec3(.10) * smoothstep(.012, .0, abs(d + .014)) * TAPE.y;
+  col += foot * (snow - .5) * .16;
   gl_FragColor = vec4(mix(vec3(.10, .075, .10), vec3(1.), clamp(col, 0., 1.)), 1.);
 }
 </script>
@@ -298,7 +313,7 @@ void main(){
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T'), TINT: gl.getUniformLocation(prog, 'TINT') };
-      for (const k of ['SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
+      for (const k of ['RT', 'TAPE', 'SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
     }
   }
   if (!U) scene.replaceWith(cv); // 没有 WebGL 时只显示光标
@@ -744,6 +759,37 @@ void main(){
     bits.forEach(b => b.chrome && drawChrome(b));
   }
 
+  // ---- 磁带的毛病 ----
+  // 画面本来就一顿一顿 (每秒 14 格)；隔几秒随机来一次：滚一条横线、卡住再跳回来、整块错位
+  const TAPES = { every: [3.5, 11], fps: 14 };
+  let sceneTime = 8, nextTape = 3, tape = [0, 0, 0, 0], faults = [];
+  function runTape(t) {
+    if (calm.matches) return;
+    if (nextTape - t > 20) nextTape = t + 3;                                    // 钟绕回零点
+    if (t > nextTape) {
+      nextTape = t + rand(...TAPES.every);
+      const p = Math.random();
+      if (p < .68) faults.push({ kind: 'line', at: t, long: rand(.9, 2.6), from: rand(.55, 1.1), to: rand(-.1, .4), up: Math.random() < .25, power: rand(.55, 1) });
+      if (p > .5) { faults.push({ kind: 'stick', at: t + rand(0, .4), long: rand(.18, .6) }); }
+      if (p > .82 || Math.random() < .15) faults.push({ kind: 'tear', at: t + rand(0, .5), long: rand(.08, .24), power: rand(.03, .09) });
+      if (Math.random() < .22) nextTape = t + rand(.5, 1.3);                      // 有时候接连来两下
+    }
+    tape = [0, 0, 0, 0];
+    let stuck = false;
+    faults = faults.filter(f => t < f.at + f.long + .12);
+    for (const f of faults) {
+      const u = (t - f.at) / f.long;
+      if (u < 0) continue;
+      if (f.kind === 'line' && u < 1) {
+        const step = Math.floor(u * f.long * 20) / (f.long * 20), k = f.up ? 1 - step : step;
+        tape[0] = f.from + (f.to - f.from) * k; tape[1] = f.power * Math.min(1, u * 8, (1 - u) * 8) * (Math.random() < .12 ? .25 : 1);
+      }
+      if (f.kind === 'stick') { if (u < 1) stuck = true; else tape[3] = rand(-.012, .012); }   // 卡住；松开的那几格上下跳
+      if (f.kind === 'tear' && u < 1) { tape[2] = f.power; tape[3] = rand(-.004, .004); }
+    }
+    if (!stuck) sceneTime = Math.floor(t * TAPES.fps) / TAPES.fps;              // 卡住时不走，松开后一下子追上去
+  }
+
   // 固定步长，60Hz 和 144Hz 屏幕手感一致
   const DT = 1 / 120;
   let last = performance.now(), acc = 0, time = 0, slow = 0;
@@ -758,12 +804,13 @@ void main(){
     if (now - checked > (askT === 'day' ? 30 : 2000) || !checked) { checked = now; sky3 = lightNow(clock()); }
     if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); else if (wings.length < WF) wings.push(renderWing(wings.length)); // 每帧算一张，不卡启动
     draw(time);
+    runTape((now / 1000) % 3600);
     if (U) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
       gl.activeTexture(gl.TEXTURE2);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, airCv);
       gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1f(U.T, calm.matches ? 8 : (now / 1000) % 3600);
+      gl.uniform1f(U.T, calm.matches ? 8 : sceneTime); gl.uniform1f(U.RT, calm.matches ? 0 : (now / 1000) % 3600); gl.uniform4fv(U.TAPE, tape);
       gl.uniform1f(U.TINT, .4);
       gl.uniform3fv(U.SUN, sky3.sun); gl.uniform3fv(U.SHADE, sky3.shade); gl.uniform3fv(U.SLANT, sky3.slant);
       gl.uniform2f(U.CAST, sky3.cast[0], sky3.cast[1]); gl.uniform1f(U.HAZE, sky3.haze);
