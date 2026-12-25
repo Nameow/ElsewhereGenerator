@@ -22,9 +22,11 @@ uniform sampler2D C;   // 光标和尾巴
 uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
 uniform sampler2D M;   // R 字  G 发白的绒毛  B 影子和灰屑
 uniform float RT;      // 真实的秒数（T 是画面里的时间，会卡）
-uniform vec4 TAPE;     // 磁带毛病：横线位置, 横线强度, 错位, 跳动
+uniform sampler2D N;   // 每一行歪了多少(rg)、坏得多厉害(b)，从上往下 256 行
+uniform float BEAT;    // 毛病换花样的拍子，快慢不定
+uniform vec4 TAPE;     // 磁带毛病：折痕位置, 折痕强度, 颜色对不齐, 上下滑
 uniform vec4 GHOST;    // 鬼影：浓淡, 错开多远, 另一个时辰的光有多浓, 它在哪个高度经过
-uniform vec4 WEAR;     // 磁带坏得多厉害, 顶端歪多少, 这一次的种子, 隔行错开多少
+uniform vec4 WEAR;     // 掉磁多厉害, 褪色多少, 这一次的种子, 隔行错开多少
 uniform vec3 PAST;     // 另一个时辰的阳光颜色
 uniform vec3 PSLANT;   // 和它的斜度
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
@@ -102,20 +104,18 @@ void main(){
   float d = uv.y - TAPE.x;
   float line = exp(-d * d / .0009) * TAPE.y;                         // 信号弱下去的那一小段，没有清楚的边
   float wake = smoothstep(.16, 0., abs(d)) * TAPE.y;                 // 上下跟着微微歪掉的地方
-  float bad = WEAR.x, tick = floor(RT * 13.);
-  float block = h(vec2(floor(uv.y * 11. + h(vec2(fr, 1.)) * 11.), fr));
-  float clump = smoothstep(.42, .80, noise(vec2(uv.y * 6.5 + WEAR.z, tick * .23)));                 // 毛病是一簇一簇的，不是均匀的
-  uv.x += (row - .5) * (.7 / R.x + bad * (.0012 + .0062 * clump));
-  uv.x += line * (row - .5) * .014 + line * .02;
-  uv.x += (mod(floor(gl_FragCoord.y / 2.), 2.) - .5) * WEAR.w;                                      // 隔行的梳齿
-  float top = smoothstep(.62, 1., uv.y);
-  uv.x += top * top * WEAR.y * (.72 + .28 * h(vec2(tick, 8.)));                                     // 画面顶端整个歪过去
-  uv.x += step(.6, block) * (block - .8) * TAPE.z;                   // 整块整块地错开
-  uv.y += TAPE.w;                                                    // 画面跳一下
+  float bad = WEAR.x, tick = BEAT;
+  vec3 torn = texture2D(N, vec2(1. - uv.y, .5)).rgb;                 // 电视一行一行地锁信号：一行歪了，下面的跟着歪，再慢慢归位
+  float clump = torn.b;                                              // 毛病是一簇一簇的，不是均匀的
+  uv.x += ((torn.r * 65280. + torn.g * 255.) / 65535. - .5) * .5;
+  uv.x += (row - .5) * (.4 / R.x + bad * .0035 * clump);
+  uv.x += (mod(floor(gl_FragCoord.y / 2.), 2.) - .5) * WEAR.w;       // 隔行的梳齿
+  uv.y = fract(uv.y + TAPE.w);                                       // 画面上下滑，滑出去的从另一头回来
+  float seam = smoothstep(.035, 0., min(uv.y, 1. - uv.y)) * smoothstep(0., .02, min(fract(TAPE.w), 1. - fract(TAPE.w)));
   float foot = 1. - smoothstep(.55, 1., gl_FragCoord.y / (R.y * (.012 + .026 * bad)));
   uv.x += foot * (.012 + row * .02 + bad * .05);                     // 磁带最底下那一条总是歪的
 
-  vec2 off = vec2(FRINGE * (.6 + 1.6 * abs(uv.x - .5)) * (1. + 7. * bad * (.35 + .65 * clump)), 0.);   // 坏的时候颜色对不齐
+  vec2 off = vec2(FRINGE * (.6 + 1.6 * abs(uv.x - .5)) * (1. + 9. * TAPE.z), 0.);   // 坏的时候颜色对不齐
   float lr = light(uv - off), lb = light(uv + off);
   vec3 L = vec3(lr, (lr + lb) * .5, lb) * shadow(uv);
 
@@ -130,7 +130,7 @@ void main(){
     slant = PSLANT;
     float past = light(uv + vec2(.03, .0));
     slant = SLANT;
-    float veil = exp(-pow((uv.y - GHOST.w) / .24, 2.)) * (.68 + .32 * h(vec2(floor(gl_FragCoord.y / 3.), floor(RT * 9.)))) * GHOST.z;
+    float veil = exp(-pow((uv.y - GHOST.w) / .24, 2.)) * (.68 + .32 * h(vec2(floor(gl_FragCoord.y / 3.), BEAT))) * GHOST.z;
     L = mix(L, vec3(past), veil * .72);
     sun = mix(SUN, PAST, clamp(veil * 1.3, 0., .95));
   }
@@ -153,7 +153,7 @@ void main(){
   vec3 pearl = .5 + .5 * cos(6.283 * (uv.x * 2.6 + uv.y * 1.9 + T * .035 + vec3(0., .33, .67)));
   col = mix(col, mix(vec3(1.), SUN * 1.12 + .06, .8) * mix(vec3(1., .985, .965), vec3(.70) + pearl * .36, .58), min(.94, mote.g * 2.) * smoothstep(.04, .45, lit));
 
-  vec4 r = texture2D(C, uv - vec2(1.1 + 7. * bad, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1 + 5. * bad, 0.) / R);
+  vec4 r = texture2D(C, uv - vec2(1.1 + 8. * TAPE.z, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1 + 5. * TAPE.z, 0.) / R);
   col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr) * min(vec3(1.), mix(vec3(1.), SUN + .16, .6));
 
   if (GHOST.x > .003) {                                              // 眼睛和蝴蝶也有
@@ -167,7 +167,7 @@ void main(){
   col += (h(floor(gl_FragCoord.xy / 1.5) + fract(fr * .137) * 91.) - .5) * GRAIN;
   col *= .985 + .015 * sin(gl_FragCoord.y * 2.1);                 // 扫描线
   float snow = step(.5, h(vec2(floor(gl_FragCoord.x / (2. + 7. * row)), floor(gl_FragCoord.y / 1.5) + fr * 7.)));
-  float ill = clamp(wake * .12 + bad * (.10 + .20 * clump) + TAPE.z * 2. + GHOST.x * .08, 0., .42);
+  float ill = clamp(wake * .12 + WEAR.y * .40 + bad * .16 * clump + GHOST.x * .08, 0., .42);
   col = mix(col, vec3(dot(col, vec3(.33, .5, .17))) * mix(vec3(1.), vec3(.97, 1., 1.04), ill), ill);   // 颜色褪掉
   // 掉磁：成簇的短划痕，各拖一条尾巴，三种颜色淡得快慢不一，所以尾巴带一点彩
   float many = .012 + bad * (.05 + .27 * clump) + line * .07;
@@ -182,6 +182,7 @@ void main(){
   }
   col += (snow - .5) * bad * clump * .07;
   col *= 1. - .05 * line - .06 * bad * clump;
+  col = mix(col, SHADE * .8, seam * .55);
   float hum = fract(uv.y + RT * .047);                               // 一条很宽很淡的暗带，一直慢慢往上爬
   col *= 1. - .045 * smoothstep(.0, .16, hum) * smoothstep(.42, .16, hum);
   col += foot * (snow - .5) * (.16 + .08 * bad);
@@ -354,13 +355,18 @@ void main(){
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       gl.uniform1i(gl.getUniformLocation(prog, 'M'), 2);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+      gl.uniform1i(gl.getUniformLocation(prog, 'N'), 3);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, cursorTex);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T'), TINT: gl.getUniformLocation(prog, 'TINT') };
-      for (const k of ['RT', 'TAPE', 'GHOST', 'WEAR', 'PAST', 'PSLANT', 'SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
+      for (const k of ['RT', 'BEAT', 'TAPE', 'GHOST', 'WEAR', 'PAST', 'PSLANT', 'SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
     }
   }
   if (!U) scene.replaceWith(cv); // 没有 WebGL 时只显示光标
@@ -808,51 +814,121 @@ void main(){
   }
 
   // ---- 磁带的毛病 ----
-  // 平时只有零星掉磁。隔一阵发作一次：先掉色，再大片掉磁、顶端歪掉、重影和别的时辰一起涌上来，最后猛地跳回来
-  const TAPES = { rest: [4, 11], fps: 14, small: .42 };                       // 两次之间歇多久, 画面几格每秒, 有多少次只是小毛病
-  let sceneTime = 8, spell = null, nextSpell = 3, tape, ghost, wear, past = lightAt(17.5), frozen = 0;
-  const still = () => { tape = [0, 0, 0, 0]; ghost = [0, .02, 0, .5]; wear = [0, 0, 0, 0]; };
+  // 每种毛病有自己的脾气和快慢，每次凑几样来，起落也不一样；时间上成串地来，中间有长有短的安静
+  const TAPES = { rest: [1.2, 17], again: .3, small: .45 };                    // 两次之间歇多久, 有多大机会紧跟着再来一下, 有多少次只是小毛病
+  const LINES = 256, torn = new Uint8Array(LINES * 4);
+  const far = (a, b) => a * Math.pow(b / a, Math.random());                    // 短的多、长的少
+  const side = () => Math.random() < .5 ? -1 : 1;
+  let sceneTime = 8, spell = null, nextSpell = 3, tape, ghost, wear, past = lightAt(17.5);
+  let beat = 0, beatEnd = 0, stepEnd = 0, tornFresh = true, lead = '', kick, rough, scars;
+  const still = () => { tape = [0, 0, 0, 0]; ghost = [0, .02, 0, .5]; wear = [0, 0, 0, 0]; kick = 0; rough = 0; scars = []; };
   still();
+
+  // 一根神经：几层快慢不同的跳动叠在一起，还会自己安静一阵、再连着抽几下
+  function nerve(quiet = .5) {
+    const layers = [.035, .09, .24, .7, 1.9].map(p => ({ p, v: 0, end: 0 }));
+    let on = 1, end = 0;
+    return t => {
+      if (t > end) { on = on > .1 && Math.random() < quiet ? 0 : far(.25, 1.3); end = t + (on ? far(.06, .9) : far(.08, 1.1)); }
+      let v = 0;
+      for (const l of layers) { if (t > l.end) { l.v = rand(-1, 1); l.end = t + l.p * far(.4, 2.8); } v += l.v; }
+      return v * .5 * on;
+    };
+  }
+  // 起落的样子
+  const SHAPES = [
+    () => u => Math.min(1, u / .03) * Math.pow(1 - u, 1.4),                    // 猛地一下，慢慢缓过来
+    () => u => u * u * Math.min(1, (1 - u) / .04),                             // 慢慢坏，一下子好
+    () => { const n = nerve(.6); return (u, t) => Math.min(1, Math.abs(n(t)) * 2.2) * Math.min(1, .35 + u) * Math.min(1, (1 - u) / .05); },   // 接触不良
+    () => { const k = rand(.25, .6); return u => u < k * .4 ? .5 : u < k ? 0 : Math.min(1, (u - k) / .05) * Math.min(1, (1 - u) / .2); }      // 假装好了，又来
+  ];
+  const AILS = {
+    lean(p) {                                                                  // 歪头：顶端往一边倒，偶尔换边
+      let d = side(), end = 0; const n = nerve(.2), size = far(.035, .15);
+      return (t, m) => { if (t > end) { if (Math.random() < .35) d = -d; end = t + far(.07, 1.2); } kick += d * size * m * p * (1 + .5 * n(t)); wear[3] += Math.abs(n(t)) > .7 ? m * .003 : 0; };
+    },
+    crease(p) {                                                                // 折痕：一道皱褶爬过去，走走停停，还会倒退
+      let y = rand(-.05, 1.05), v = 0, end = 0, was = 0; const wide = far(.03, .15), n = nerve(.3), d0 = side() * far(.01, .04);
+      return (t, m) => {
+        if (t > end) { v = Math.random() < .3 ? 0 : side() * far(.05, 1.6); end = t + far(.08, .9); if (Math.random() < .12) y = rand(0, 1); }
+        y += v * Math.min(.05, was ? t - was : 0); was = t; if (y < -.1 || y > 1.1) v = -v;
+        y = Math.max(-.12, Math.min(1.12, y)); tape[0] = y; tape[1] = m * p; rough += .2 * m; wear[0] += .45 * m * p;
+        scars.push([y, wide, m * p, (n(t) * .11 + d0) * m * p]);
+      };
+    },
+    shiver(p) {                                                                // 哆嗦：抽几下，停，再抽
+      const x = nerve(.65), y = nerve(.7), size = far(.006, .022);
+      return (t, m) => { kick += x(t) * size * m * p; tape[3] += y(t) * size * .8 * m * p; scars.push([.5, 9, 0, x(t) * size * m * p]); };
+    },
+    slip(p) {                                                                  // 滑：先绷着，忽然松手往上溜，再弹回来
+      const hold = rand(.1, .55), way = side() * (Math.random() < .3 ? 1 : far(.05, .6)), over = rand(.1, .3), n = nerve(.5);
+      return (t, m, u) => {
+        const a = (u - hold) / over, b = Math.abs(way) === 1 ? 0 : Math.max(0, 1 - (u - hold - over) / .06);
+        tape[3] += a < 0 ? n(t) * .006 : a < 1 ? way * a * a : way * b; kick += (a > 0 && a < 1 ? .05 : 0) * way * p;
+      };
+    },
+    patch(p) {                                                                 // 掉磁：几块地方忽然坏掉，各坏各的
+      const spots = Array.from({ length: 1 + Math.floor(rand(0, 4)) }, () => ({ y: rand(0, 1), w: far(.015, .16), n: nerve(.55), k: rand(-.10, .10) }));
+      return (t, m) => { wear[0] += .95 * m * p; for (const s of spots) { const a = Math.min(1, Math.abs(s.n(t)) * 1.8) * m * p; if (Math.random() < .01) s.y = rand(0, 1); scars.push([s.y, s.w, a, s.k * a * s.n(t)]); } };
+    },
+    bleed(p) {                                                                 // 颜色：褪掉、对不齐，自己慢慢晃
+      const n = nerve(.15), f = rand(.3, 1);
+      return (t, m) => { wear[1] += m * p * f; tape[2] += m * p * Math.min(1.2, .35 + Math.abs(n(t))); };
+    },
+    double(p) {                                                                // 重影
+      const n = nerve(.2), off = far(.012, .06) * side(), old = Math.random() < .6, y = rand(.25, .8), go = rand(-.35, .35);
+      return (t, m, u) => { ghost = [Math.min(1, m * p * 1.15), off * (1 + .35 * n(t)), old ? Math.min(1, m * p * 1.2) : 0, y + go * u]; };
+    },
+    stuck() {                                                                  // 卡：停住，或者在两格之间来回倒
+      const base = sceneTime, back = far(.12, .9), two = Math.random() < .6; let k = 0, end = 0;
+      return t => { if (t > end) { k = two ? 1 - k : 0; end = t + far(.04, .4); } return base - k * back; };
+    }
+  };
   function newSpell(t, small) {
     const now = sky3.slant[0], others = [7.5, 10, 15, 17.5, 19].map(lightAt).filter(q => Math.abs(q.slant[0] - now) > .4);
     past = others.length ? others[Math.floor(rand(0, others.length))] : lightAt(7.5);
-    spell = {
-      at: t, small, long: small ? rand(.7, 1.7) : rand(3.6, 7.5), power: small ? rand(.3, .55) : rand(.75, 1), seed: rand(0, 99),
-      off: rand(.018, .055) * (Math.random() < .8 ? 1 : -1), bend: rand(.03, .11) * (Math.random() < .5 ? -1 : 1),
-      from: rand(.7, 1.15), to: rand(-.2, .3), up: Math.random() < .4,
-      haunted: !small && Math.random() < .72,                                    // 有没有别的时辰跟着来
-      jams: Array.from({ length: small ? 1 : Math.floor(rand(1, 4)) }, () => [rand(.25, .85), rand(.12, .5)]),
-      tears: Array.from({ length: small ? 0 : Math.floor(rand(1, 4)) }, () => [rand(.2, .9), rand(.06, .18), rand(.03, .11)])
-    };
+    const bag = Object.keys(AILS).filter(k => k !== lead).sort(() => Math.random() - .5);          // 不连着两次同一种
+    const long = small ? far(.18, 1.6) : far(1.6, 8.5), many = small ? (Math.random() < .7 ? 1 : 2) : 2 + Math.floor(rand(0, 3.4));
+    lead = bag[0];
+    spell = { at: t, long, seed: rand(0, 99), acts: bag.slice(0, many).map((name, i) => {
+      const a = i ? rand(0, .6) : 0, b = i ? Math.min(1, a + far(.15, .9)) : 1, short = name === 'stuck' || name === 'slip';
+      const at = a * long, len = Math.max(.12, (b - a) * long);
+      return { name, at, long: short ? Math.min(len, far(.25, 1.7)) : len, shape: pick(SHAPES)(), power: (i ? rand(.4, 1) : rand(.75, 1.1)) * (small ? .7 : 1), run: null };
+    }) };
+  }
+  // 从上往下一行一行算：上一行歪多少，下一行就接着歪，只往回收一点
+  function tear() {
+    let e = kick; const hold = far(.955, .988);
+    for (let i = 0; i < LINES; i++) {
+      const y = 1 - i / LINES; let b = 0, push = 0;
+      for (const [at, w, a, k] of scars) { const d = Math.abs(y - at) / w; if (d < 1) { b = Math.max(b, a * (1 - d * d)); push += k * (w > 1 ? 1 : 1 - d); } }
+      e = e * hold + (Math.random() < b * .13 ? side() * far(.003, .05) * b : 0);
+      const v = Math.round((Math.max(-.249, Math.min(.249, e + push + rand(-1, 1) * (.004 * b * b + .0006 * rough))) / .5 + .5) * 65535);
+      torn[i * 4] = v >> 8; torn[i * 4 + 1] = v & 255; torn[i * 4 + 2] = Math.min(255, b * 255); torn[i * 4 + 3] = 255;
+    }
+    tornFresh = true;
   }
   function runTape(t) {
-    if (calm.matches) return;
-    if (t < 1 && nextSpell > 60) { nextSpell = 3; spell = null; }                // 钟绕回零点
+    if (calm.matches) { if (!beat) { beat = 1; tear(); } return; }
     if (!spell && t > nextSpell) newSpell(t, Math.random() < TAPES.small);
     still();
+    let stuck = null;
     if (spell) {
-      const f = spell, age = t - f.at, u = age / f.long;
-      if (u >= 1) {
-        spell = null; frozen = 0; nextSpell = t + (Math.random() < .2 ? rand(.4, 1.2) : rand(...TAPES.rest));
-        tape[3] = rand(-.03, .03);                                               // 跳回来的那一格
-      } else {
-        const beat = Math.floor(t * 12), h1 = Math.abs(Math.sin(beat * 127.1 + f.seed)) % 1, h2 = Math.abs(Math.sin(beat * 311.7 + f.seed * 3)) % 1;
-        const rise = Math.min(1, u / (f.small ? .2 : .42)), fall = Math.min(1, (1 - u) / .07);    // 慢慢坏下去，一下子好
-        const m = f.power * rise * rise * fall * (.72 + .28 * h1);
-        const at = f.from + (f.to - f.from) * (f.up ? 1 - u : u);
-        wear = [m, f.bend * m * (h2 > .16 ? 1 : .25), f.seed, h2 > .7 ? m * .0035 : 0];
-        tape[0] = at; tape[1] = m;
-        const swell = Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.04)), 1.2);
-        ghost = [f.power * swell * (h1 < .08 ? .5 : 1), f.off * (1 + .3 * u), f.haunted ? swell : 0, .5 + (at - .5) * .7];
-        let jam = false;
-        for (const [k, d] of f.jams) { const a = age - k * f.long; if (a > 0 && a < d) jam = true; else if (a >= d && a < d + .13) tape[3] += rand(-.022, .022) * f.power; }
-        for (const [k, d, q] of f.tears) { const a = age - k * f.long; if (a > 0 && a < d) { tape[2] = q; tape[3] += rand(-.006, .006); } }
-        frozen = jam ? 1 : 0;
-        // 墙上的字也被带坏：坏得最厉害的时候，会忽然变成别的字
-        if (m > .45 && glyphs.length && Math.random() < .05) { const g = glyphs[Math.floor(rand(0, glyphs.length))]; g.ch = pick(loose); g.x += rand(-9, 9); }
+      const age = t - spell.at;
+      wear[2] = spell.seed;
+      for (const a of spell.acts) {
+        const u = (age - a.at) / a.long; if (u < 0 || u >= 1) continue;
+        a.run = a.run || AILS[a.name](a.power);
+        const v = a.run(t, Math.max(0, a.shape(u, t)), u); if (a.name === 'stuck') stuck = v;
       }
-    }
-    if (!frozen) sceneTime = Math.floor(t * TAPES.fps) / TAPES.fps;              // 卡住时墙上不走，松开一下子追上
+      wear[0] = Math.min(1, wear[0]); wear[1] = Math.min(1, wear[1]);
+      if (age > spell.long) { spell = null; nextSpell = t + (Math.random() < TAPES.again ? far(.12, .9) : far(...TAPES.rest)); }
+      // 墙上的字也被带坏：坏得最厉害的时候，会忽然变成别的字
+      if (wear[0] > .4 && glyphs.length && Math.random() < .05) { const g = glyphs[Math.floor(rand(0, glyphs.length))]; g.ch = pick(loose); g.x += rand(-9, 9); }
+    } else if (Math.random() < .004) { kick = side() * far(.003, .014); beatEnd = 0; }                // 平时偶尔自己抽一下
+    if (t > beatEnd) { beat = (beat + 1) % 997; beatEnd = t + (spell ? far(.016, .16) : far(.05, .45)); tear(); }
+    if (stuck !== null) sceneTime = stuck;
+    else if (t > stepEnd) { sceneTime = t % 3600; stepEnd = t + (Math.random() < .04 ? far(.12, .35) : far(.045, .095)); }   // 画面走得也不匀
   }
 
   // 固定步长，60Hz 和 144Hz 屏幕手感一致
@@ -869,11 +945,13 @@ void main(){
     if (now - checked > (askT === 'day' ? 30 : 2000) || !checked) { checked = now; sky3 = lightNow(clock()); }
     if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); else if (wings.length < WF) wings.push(renderWing(wings.length)); // 每帧算一张，不卡启动
     draw(time);
-    runTape((now / 1000) % 3600);
+    runTape(now / 1000);
     if (U) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
       if (airFresh) { gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, airCv); gl.activeTexture(gl.TEXTURE0); }
       gl.uniform1f(U.T, calm.matches ? 8 : sceneTime); gl.uniform1f(U.RT, calm.matches ? 0 : (now / 1000) % 3600); gl.uniform4fv(U.TAPE, tape); gl.uniform4fv(U.GHOST, ghost); gl.uniform4fv(U.WEAR, wear); gl.uniform3fv(U.PAST, past.sun); gl.uniform3fv(U.PSLANT, past.slant);
+      gl.uniform1f(U.BEAT, beat);
+      if (tornFresh) { tornFresh = false; gl.activeTexture(gl.TEXTURE3); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LINES, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, torn); gl.activeTexture(gl.TEXTURE0); }
       gl.uniform1f(U.TINT, .4);
       gl.uniform3fv(U.SUN, sky3.sun); gl.uniform3fv(U.SHADE, sky3.shade); gl.uniform3fv(U.SLANT, sky3.slant);
       gl.uniform2f(U.CAST, sky3.cast[0], sky3.cast[1]); gl.uniform1f(U.HAZE, sky3.haze);
