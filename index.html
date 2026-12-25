@@ -20,7 +20,7 @@ uniform vec2 R;        // 画布大小
 uniform float T;       // 秒
 uniform sampler2D C;   // 光标和尾巴
 uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
-uniform sampler2D M;   // R 字  G 灰屑和绒毛  B 蝴蝶的影子
+uniform sampler2D M;   // R 字  G 发白的绒毛  B 影子和灰屑
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
@@ -104,8 +104,7 @@ void main(){
 
   // 灰尘：只有飘在光里才看得见
   vec3 mote = texture2D(M, uv).rgb;
-  float inLight = smoothstep(.22, .75, lit);
-  col = mix(col, vec3(.44, .375, .35), min(1., mote.g) * inLight * .62);
+  col = mix(col, vec3(1., .985, .945), min(1., mote.g * 1.6) * smoothstep(.06, .5, lit));   // 绒毛透着光，比墙还亮
 
   vec4 r = texture2D(C, uv - vec2(1.1, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1, 0.) / R);
   col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr);
@@ -251,8 +250,8 @@ void main(){
     size: [.8, .4, 1.7],    // 半径
     width: 6,              // 离路线多远以内
     life: [2.4, 6],        // 飘多久 (秒)
-    fluff: .36,            // 有多少是绒毛团
-    fluffSize: [14, 6, 25], // 绒毛团大小
+    fluff: .3,             // 有多少是绒毛团
+    fluffSize: [16, 8, 27], // 绒毛团大小
     around: 70             // 空气里本来就有的灰尘
   };
   const WORDS = {
@@ -311,6 +310,7 @@ void main(){
         if (motes.length > 800) continue;
         const k = toMote / d, m = newMote(drop.x + dx * k + bell() * MOTES.width, drop.y + dy * k + bell() * MOTES.width);
         m.vx += vel.x * .035 * Math.random(); m.vy += vel.y * .035 * Math.random();
+        if (m.fluff) { m.x += bell() * 14; m.y += bell() * 14; }
         motes.push(m);
       }
       for (; toWord <= d; toWord += ended ? rand(80, 130) : natural(...WORDS.every)) {
@@ -334,7 +334,8 @@ void main(){
       if (m.age > m.life) { motes.splice(i, 1); continue; }
       if (calm.matches && m.still) continue;
       // 同一阵风，加上每粒自己的小打转
-      const wx = Math.sin(t * .5 + m.y * .007) * 9 + Math.sin(t * m.beat + m.phase) * 6, wy = Math.cos(t * .37 + m.x * .006) * 6 + Math.cos(t * m.beat * .8 + m.phase) * 4 + 5;
+      const f = m.fluff ? 2.1 : 1;                        // 绒毛轻，飘得远
+      const wx = f * (Math.sin(t * .5 + m.y * .007) * 9 + Math.sin(t * m.beat + m.phase) * 6), wy = Math.cos(t * .37 + m.x * .006) * 6 + Math.cos(t * m.beat * .8 + m.phase) * 4 + (m.fluff ? -1 : 5);
       m.vx += (wx - m.vx) * DT * 1.7; m.vy += (wy - m.vy) * DT * 1.7;
       if (push > .02) {                                   // 眼睛经过会把灰尘搅起来
         const dx = m.x - mouse.x, dy = m.y - mouse.y, d = dx * dx + dy * dy;
@@ -450,33 +451,27 @@ void main(){
     return [c, defocus(c, 28), defocus(c, 14)];
     })();
   };
-  // 绒毛团：几十上百根极细的卷毛缠在一起，外圈散，中心糊成一团
-  const tufts = Array.from({ length: 12 }, (_, n) => {
+  // 绒毛：像柳絮，一小截看不见的梗上散开几十根又长又细的软毛，中间是空的、透光的
+  const tufts = Array.from({ length: 12 }, () => {
     const c = document.createElement('canvas'), g = c.getContext('2d');
     c.width = c.height = 96; g.translate(48, 48);
-    const long = n % 3 === 0 ? rand(1.5, 2) : rand(1, 1.3), R = 17;       // 三分之一是拉长的一缕
-    g.scale(Math.sqrt(long), 1 / Math.sqrt(long));
-    const haze = g.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
-    [[0, .24], [.4, .1], [1, 0]].forEach(([o, k]) => haze.addColorStop(o, `rgba(0,255,0,${k})`));
+    const haze = g.createRadialGradient(0, 0, 0, 0, 0, 34);
+    [[0, .2], [.5, .1], [1, 0]].forEach(([o, k]) => haze.addColorStop(o, `rgba(0,255,0,${k})`));
     g.fillStyle = haze; g.fillRect(-48, -48, 96, 96);
     g.strokeStyle = '#0f0'; g.lineCap = 'round';
-    const clumps = Array.from({ length: 3 }, () => [rand(-.5, .5) * R, rand(-.5, .5) * R]);
-    for (let i = 0; i < 130; i++) {
-      const o = clumps[i % 3], out = Math.random() < .45;
-      let x = o[0] + bell() * R * .45, y = o[1] + bell() * R * .45, a = rand(0, 6.283), turn = bell() * .5;
-      g.globalAlpha = out ? rand(.35, .75) : rand(.15, .4); g.lineWidth = out ? rand(.7, 1.3) : rand(.5, 1);
-      g.beginPath(); g.moveTo(x, y);
-      for (let k = Math.floor(rand(5, out ? 17 : 10)); k > 0; k--) {
-        turn = turn * .8 + bell() * .28; a += turn;
-        const px = x, py = y; x += Math.cos(a) * 2.7; y += Math.sin(a) * 2.7;
-        g.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
-      }
-      g.stroke();
+    const stem = rand(5, 15), fan = rand(1.4, 3.1), swirl = rand(-.09, .09);
+    for (let i = 0; i < 58; i++) {
+      const side = Math.random() < .5 ? 0 : Math.PI;
+      let x = rand(-1, 1) * stem, y = bell() * 2.5, a = side + bell() * fan * .6, turn = swirl + bell() * .07;
+      const n = Math.floor(rand(5, 13)), px = [[x, y]];
+      for (let k = 0; k < n; k++) { a += turn; turn += bell() * .03; x += Math.cos(a) * 3; y += Math.sin(a) * 3; if (Math.hypot(x, y) > 45) break; px.push([x, y]); }
+      g.globalAlpha = rand(.3, .85); g.lineWidth = rand(.6, 1.2);
+      g.beginPath(); px.forEach(q => g.lineTo(...q)); g.stroke();
     }
-    // 清晰的细毛叠在化开的一层上，才蓬
-    const m = document.createElement('canvas'), q = m.getContext('2d'), soft = defocus(c, 24);
-    m.width = m.height = 96; q.globalAlpha = .3; q.drawImage(soft, 0, 0); q.globalAlpha = .8; q.drawImage(c, 0, 0);
-    return m;
+    const w = document.createElement('canvas'), q = w.getContext('2d');      // 它落在墙上的影子
+    w.width = w.height = 96; q.drawImage(defocus(c, 14), 0, 0);
+    q.globalCompositeOperation = 'source-in'; q.fillStyle = '#00f'; q.fillRect(0, 0, 96, 96);
+    return { hair: c, shade: w };
   });
   function drawAir(t) {
     air.globalCompositeOperation = 'source-over'; air.globalAlpha = 1;
@@ -494,12 +489,15 @@ void main(){
     flies.forEach(drawFlyShadow);
     for (const m of motes) {
       const u = m.still ? .3 : m.age / m.life, a = (m.still ? .6 : Math.min(1, m.age * 8) * Math.min(1, (1 - u) * 2.5)) * m.dim;
-      air.globalAlpha = a; air.fillStyle = '#0f0';
       if (m.fluff) {
-        const S = m.fluff * 2, sway = Math.sin(t * m.beat + m.phase);
-        air.save(); air.translate(m.x, m.y); air.rotate(m.rot); air.scale(1 + sway * .06, 1 - sway * .06);   // 被气流轻轻捏一下
-        air.drawImage(tufts[m.kind], -S / 2, -S / 2, S, S); air.restore(); continue;
+        const S = m.fluff * 2, sway = Math.sin(t * m.beat + m.phase), far = 5 + m.fluff * .35, k = tufts[m.kind];
+        for (const [img, x, y, o] of [[k.shade, far, far * 1.3, .75], [k.hair, 0, 0, 1]]) {
+          air.save(); air.translate(m.x + x, m.y + y); air.rotate(m.rot); air.scale(1 + sway * .09, 1 - sway * .09);   // 被气流轻轻捏一下
+          air.globalAlpha = a * o; air.drawImage(img, -S / 2, -S / 2, S, S); air.restore();
+        }
+        continue;
       }
+      air.globalAlpha = a * .7; air.fillStyle = '#00f';
       if (m.soft) { air.globalAlpha = a * .22; air.beginPath(); air.arc(m.x, m.y, m.soft, 0, 7); air.fill(); continue; }
       air.beginPath(); air.ellipse(m.x, m.y, m.r * 1.35, m.r * .75, m.rot, 0, 7); air.fill();
     }
