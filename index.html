@@ -377,7 +377,7 @@ void main(){
   function frame(now) {
     // 连续太慢就降低分辨率，保证能动
     const gap = now - last;
-    if (gap < 1000) slow = gap > 45 ? slow + 1 : Math.max(0, slow - 1);
+    if (gap < 1000 && document.hasFocus()) slow = gap > 45 ? slow + 1 : Math.max(0, slow - 1);
     if (U && slow > 12 && quality > .65) { quality *= .8; slow = 0; resize(); }
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
@@ -392,6 +392,8 @@ void main(){
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+  // 后台时浏览器会限速，回来后恢复清晰度重新判断
+  addEventListener('focus', () => { slow = 0; if (quality < 1) { quality = 1; resize(); } });
 }
 </script>
 </body>
