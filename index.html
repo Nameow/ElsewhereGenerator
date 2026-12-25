@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and leaves a glowing trail of tiny rainbow stars along its path that twinkle, sink gently and fade.">
+<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails gold dust that only shows in the light, and drifting Chinese characters that are shadows in the sun and light in the shade.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -20,6 +20,7 @@ uniform vec2 R;        // 画布大小
 uniform float T;       // 秒
 uniform sampler2D C;   // 光标和尾巴
 uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处的树冠
+uniform sampler2D M;   // R 字  G 灰尘  B 灰尘的反光
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
@@ -89,10 +90,22 @@ void main(){
   float lr = light(uv - off), lb = light(uv + off);
   vec3 L = vec3(lr, (lr + lb) * .5, lb) * shadow(uv);
 
+  // 字：落在光里是影子，落在暗处变成光
+  float lit = (lr + lb) * .5;
+  vec3 ink = vec3(texture2D(M, uv - vec2(1.2, 0.) / R).r, texture2D(M, uv).r, texture2D(M, uv + vec2(1.2, 0.) / R).r);
+  ink = pow(ink, vec3(.72));
+  L = L * (1. - .97 * ink) + ink * .85 * (1. - smoothstep(.38, .62, lit));
+
   float glow = pane(toWindow(uv), vec2(.36, .33), .34);
   vec3 col = SHADE * (.93 + .1 * noise(uv * vec2(R.x / R.y, 1.) * 2.3));
   col = mix(col, SUN, L * .92) + vec3(.17, .115, .06) * glow;
   col *= .985 + .03 * noise(gl_FragCoord.xy * .06);   // 墙面
+
+  // 灰尘：只有飘在光里才看得见
+  vec3 mote = texture2D(M, uv).rgb;
+  float inLight = smoothstep(.22, .75, lit);
+  col = mix(col, vec3(.90, .56, .16), min(1., mote.g) * inLight * .9);
+  col += vec3(.75, .62, .45) * mote.b * inLight;
 
   vec4 r = texture2D(C, uv - vec2(1.1, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1, 0.) / R);
   col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr);
@@ -154,6 +167,8 @@ void main(){
   // 光标和尾巴先画在这张看不见的画布上，再交给着色器一起变成"录像"
   const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
+  // 灰尘和字单独一张，着色器要知道它们在光里还是影子里
+  const airCv = document.createElement('canvas'), air = airCv.getContext('2d', { willReadFrequently: true });
   const scene = document.getElementById('scene');
   const gl = scene.getContext('webgl', { antialias: false, alpha: false });
   let U = null, quality = 1;
@@ -178,7 +193,7 @@ void main(){
       const at = gl.getAttribLocation(prog, 'p');
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-      const leafTex = gl.createTexture(), cursorTex = gl.createTexture();
+      const leafTex = gl.createTexture(), cursorTex = gl.createTexture(), airTex = gl.createTexture();
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, leafTex);
@@ -187,6 +202,11 @@ void main(){
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
       gl.uniform1i(gl.getUniformLocation(prog, 'F'), 1);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, airTex);
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+      gl.uniform1i(gl.getUniformLocation(prog, 'M'), 2);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, cursorTex);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
@@ -205,7 +225,8 @@ void main(){
     cv.height = innerHeight * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
     if (U) {
-      scene.width = cv.width; scene.height = cv.height;
+      scene.width = airCv.width = cv.width; scene.height = airCv.height = cv.height;
+      air.setTransform(d, 0, 0, d, 0, 0);
       gl.viewport(0, 0, cv.width, cv.height);
       gl.uniform2f(U.R, cv.width, cv.height);
     }
@@ -213,7 +234,10 @@ void main(){
   addEventListener('resize', resize);
   resize();
 
+  let fresh = true;                        // 刚进页面，还没有来路
+  document.documentElement.addEventListener('pointerleave', () => { fresh = true; });
   const follow = e => {
+    if (fresh) { fresh = false; path.length = 0; drop.x = was.x = mouse.x = e.clientX; drop.y = was.y = mouse.y = e.clientY; return; }
     const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     (all.length ? all : [e]).forEach(q => path.push({ x: q.clientX, y: q.clientY }));
     mouse.x = e.clientX; mouse.y = e.clientY;
@@ -222,16 +246,22 @@ void main(){
   addEventListener('pointerdown', e => { follow(e); blink = 0; }); // 点一下也会眨
 
   // ---- 可以随便调的参数 ----
-  const TAIL = {
-    every: [4.2, 1.2, 20],   // 两颗星的间距：常见, 最密, 最疏
-    size: [4, 1.5, 7.5],   // 常见大小, 最小, 最大
-    specks: 3,            // 每颗星旁边最多带几粒小光点
-    width: 7,             // 大多数离路线多远，少数会飘到三四倍外
-    blurry: .74,          // 有多少是虚的
-    fall: [6, 24],        // 一开始往下落的速度 (px/秒)
-    weight: 46,           // 越落越快
-    breeze: 13,           // 一起被风轻轻推着走
-    life: [1.3, 2.5]      // 亮多久 (秒)
+  const MOTES = {
+    every: [1.7, .4, 8],   // 每走多少像素扬起一粒：常见, 最密, 最疏
+    size: [.95, .45, 2.2],  // 半径
+    width: 6,              // 离路线多远以内
+    life: [1.4, 3.6],      // 飘多久 (秒)
+    around: 130            // 空气里本来就有的灰尘
+  };
+  const WORDS = {
+    every: [33, 23, 60],   // 两个字的间距
+    size: [23, 15, 36],    // 字号
+    life: [3, 5.4],        // 留多久 (秒)
+    blurry: .42,           // 有多少是虚的
+    stray: .22,            // 有多少是走散的单字
+    // 沿着路一个字一个字地掉，顺着看能读出来
+    lines: ['别处也有下午', '光走得很慢', '窗户记得你', '把门留着', '你刚才来过吗', '风替你翻了一页', '我把夏天放在这里了', '再待一会儿', '这里还是白天', '有人在院子里叫你', '灰尘也在晒太阳', '回去的路很亮'],
+    strays: '梦窗风慢远空夏叶昨醒旧蝉云门影静'
   };
   const BLINK = { every: [2.2, 5], time: .3, stars: [5, 13], size: [6, 2.5, 15] }   // size: 常见大小, 最小, 最大;
 
@@ -242,41 +272,75 @@ void main(){
   const vel = { x: 0, y: 0 }, was = { x: mouse.x, y: mouse.y }, look = { x: 0, y: 0 };
   let blink = -1, nextBlink = 1.6, tilt = 0, wide = 0;
 
-  const path = [];                         // 鼠标刚走过、还没撒星星的点
+  const path = [];                         // 鼠标刚走过、还没撒东西的点
   const drop = { x: mouse.x, y: mouse.y };
-  let hue = 0, left = 0, drip = 0;
-
   const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / .75;   // 多在中间，少数偏远
-  function spark(x, y, r, dot) {
-    const blur = Math.random() < TAIL.blurry ? (Math.random() < .5 ? 2 : 1) : 0;    // 0 清晰 1 微虚 2 失焦
-    const far = TAIL.width * (Math.random() < .16 ? 3.4 : 1) * (1 + blur * .5);
-    bits.push({
-      dot, blur, r: r * [1, 1.1, 1.35][blur], x: x + bell() * far, y: y + bell() * far,
-      vx: rand(-14, 14) + vel.x * .02, vy: rand(...TAIL.fall) * [1, .8, .5][blur] + vel.y * .02,
-      age: -Math.random() * Math.random() * .3, life: rand(...TAIL.life) * (dot ? .85 : 1) * rand(.75, 1.2), hue: hue + bell() * 22,
-      dim: [rand(.75, 1), rand(.7, 1), rand(.6, .95)][blur], long: Math.random() < .22 ? rand(1.2, 1.5) : 1,
-      rot: rand(-.6, .6), spin: rand(-1, 1), phase: rand(0, 6.283), beat: rand(7, 19)
-    });
+  const motes = [], glyphs = [];
+  const newMote = (x, y, still) => ({
+    x, y, still, vx: rand(-9, 9), vy: rand(-9, 7), age: still ? rand(0, 9) : 0, life: still ? Infinity : rand(...MOTES.life),
+    r: natural(...MOTES.size), soft: Math.random() < .16 ? rand(3, 6.5) : 0, phase: rand(0, 6.283), beat: rand(.8, 3.6), dim: rand(.45, 1)
+  });
+  for (let i = 0; i < MOTES.around; i++) motes.push(newMote(rand(0, innerWidth), rand(0, innerHeight), true));
+
+  // 下一个该掉的字
+  let line = '', at = 0, lastLine = -1;
+  function nextChar() {
+    if (Math.random() < WORDS.stray) return WORDS.strays[Math.floor(rand(0, WORDS.strays.length))];
+    if (at >= line.length) {
+      let k; do k = Math.floor(rand(0, WORDS.lines.length)); while (k === lastLine);
+      lastLine = k; line = WORDS.lines[k]; at = 0;
+    }
+    return line[at++];
   }
-  let nextGap = 9;
-  function sprinkle(x, y) {
-    hue += nextGap * .7;                  // 颜色沿着路线慢慢流过一整道彩虹
-    nextGap = natural(...TAIL.every);
-    if (bits.length > 520) return;
-    if (Math.random() < .8) spark(x, y, natural(...TAIL.size));
-    for (let i = Math.floor(rand(0, TAIL.specks + 1)); i > 0; i--) spark(x, y, natural(1.2, .6, 2.5), true);
-  }
+  let toMote = 0, toWord = 26;
   // 沿着真实路线撒，甩得再快也不会断
   function followPath() {
     for (const q of path) {
-      const dx = q.x - drop.x, dy = q.y - drop.y, d = Math.hypot(dx, dy);
-      let at = left;                       // left：离下一颗还差多远
-      while (at <= d) { sprinkle(drop.x + dx * at / (d || 1), drop.y + dy * at / (d || 1)); at += nextGap; }
-      left = at - d;
+      const dx = q.x - drop.x, dy = q.y - drop.y, d = Math.hypot(dx, dy) || .001;
+      for (; toMote <= d; toMote += natural(...MOTES.every)) {
+        if (motes.length > 800) continue;
+        const k = toMote / d, m = newMote(drop.x + dx * k + bell() * MOTES.width, drop.y + dy * k + bell() * MOTES.width);
+        m.vx += vel.x * .035 * Math.random(); m.vy += vel.y * .035 * Math.random();
+        motes.push(m);
+      }
+      for (; toWord <= d; toWord += at === line.length ? rand(80, 130) : natural(...WORDS.every)) {
+        if (glyphs.length > 46) glyphs.shift();
+        const k = toWord / d;
+        glyphs.push({
+          ch: nextChar(), x: drop.x + dx * k + bell() * 5, y: drop.y + dy * k + bell() * 8, age: 0, life: rand(...WORDS.life),
+          size: natural(...WORDS.size), blur: Math.random() < WORDS.blurry ? rand(.5, 1.45) : rand(0, .2), rot: bell() * .2, spin: rand(-.05, .05), dim: rand(.78, 1)
+        });
+      }
+      toMote -= d; toWord -= d;
       drop.x = q.x; drop.y = q.y;
     }
     path.length = 0;
   }
+  function moveAir(t) {
+    const push = Math.min(1, Math.hypot(vel.x, vel.y) / 900);
+    for (let i = motes.length - 1; i >= 0; i--) {
+      const m = motes[i];
+      m.age += DT;
+      if (m.age > m.life) { motes.splice(i, 1); continue; }
+      if (calm.matches && m.still) continue;
+      // 同一阵风，加上每粒自己的小打转
+      const wx = Math.sin(t * .5 + m.y * .007) * 9 + Math.sin(t * m.beat + m.phase) * 6, wy = Math.cos(t * .37 + m.x * .006) * 6 + Math.cos(t * m.beat * .8 + m.phase) * 5 - 2;
+      m.vx += (wx - m.vx) * DT * 1.7; m.vy += (wy - m.vy) * DT * 1.7;
+      if (push > .02) {                                   // 眼睛经过会把灰尘搅起来
+        const dx = m.x - mouse.x, dy = m.y - mouse.y, d = dx * dx + dy * dy;
+        if (d < 6400) { const f = (1 - d / 6400) * push * 900 * DT, l = Math.sqrt(d) || 1; m.vx += (dx / l - dy / l * .8) * f; m.vy += (dy / l + dx / l * .8) * f; }
+      }
+      m.x += m.vx * DT; m.y += m.vy * DT;
+      if (m.still) { m.x = (m.x + innerWidth + 20) % (innerWidth + 20); m.y = (m.y + innerHeight + 20) % (innerHeight + 20); }
+    }
+    for (let i = glyphs.length - 1; i >= 0; i--) {
+      const g = glyphs[i];
+      g.age += DT;
+      if (g.age > g.life) { glyphs.splice(i, 1); continue; }
+      g.x += (4 + Math.sin(t * .6 + g.y * .02) * 5) * DT; g.y += 3 * DT; g.rot += g.spin * DT;   // 像光斑一样慢慢挪
+    }
+  }
+
   function burst() {
     const n = Math.round(rand(...BLINK.stars));
     for (let i = 0; i < n; i++) {
@@ -292,9 +356,8 @@ void main(){
     was.x = mouse.x; was.y = mouse.y;
 
     followPath();
+    moveAir(t);
     if (!calm.matches) {
-      drip += DT;                          // 停着时，偶尔从眼睛下面落一颗
-      if (drip > .34) { drip = rand(0, .15); hue += 14; spark(mouse.x + rand(-12, 12), mouse.y + 7, natural(2.6, 1.2, 4.8), Math.random() < .5); }
       if (t > nextBlink) { blink = 0; nextBlink = t + (Math.random() < .2 ? .45 : rand(...BLINK.every)); }
     }
     if (blink >= 0) {
@@ -308,13 +371,8 @@ void main(){
       b.age += DT;
       if (b.age < 0) { b.x += vel.x * DT; b.y += vel.y * DT; continue; }
       if (b.age > b.life) { bits.splice(i, 1); continue; }
-      const drag = Math.exp(-DT * (b.chrome ? 1.5 : .5));
-      if (b.chrome) b.vy += 190 * DT;
-      else {
-        const wind = Math.sin(t * .8 + b.y * .006) * TAIL.breeze;
-        b.vx += (wind - b.vx) * DT * 1.6;
-        b.vy += TAIL.weight * (b.dot ? .6 : 1) * DT;
-      }
+      const drag = Math.exp(-DT * 1.5);
+      b.vy += 190 * DT;
       b.vx *= drag; b.vy *= drag;
       b.x += b.vx * DT; b.y += b.vy * DT; b.rot += b.spin * DT;
     }
@@ -332,23 +390,7 @@ void main(){
     stops.forEach(([o, c]) => g.addColorStop(o, c));
     return g;
   };
-  // 一颗会发光的小星：外面一圈彩色柔光，细细的星芒，中心一点白。先画好 24 种颜色，之后只贴图
-  const glow = (h, dot) => {
-    const c = document.createElement('canvas'), g = c.getContext('2d');
-    c.width = c.height = 96; g.translate(48, 48);
-    const a = g.createRadialGradient(0, 0, 0, 0, 0, dot ? 40 : 30);
-    [[0, .95], [.3, .55], [.62, .18], [1, 0]].forEach(([o, k]) => a.addColorStop(o, `hsla(${h},100%,58%,${k})`));
-    g.fillStyle = a; g.beginPath(); g.arc(0, 0, 47, 0, 7); g.fill();
-    const ray = (R, w, color) => {
-      g.beginPath(); g.moveTo(R, 0);
-      for (let i = 1; i <= 4; i++) { const e = i * Math.PI / 2, m = e - Math.PI / 4; g.quadraticCurveTo(Math.cos(m) * w, Math.sin(m) * w, Math.cos(e) * R, Math.sin(e) * R); }
-      g.fillStyle = color; g.fill();
-    };
-    if (dot) { g.fillStyle = `hsl(${h},100%,76%)`; g.beginPath(); g.arc(0, 0, 15, 0, 7); g.fill(); }
-    else { ray(47, 7, `hsl(${h},95%,52%)`); ray(31, 4, `hsl(${h},100%,84%)`); g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fill(); }
-    return c;
-  };
-  // 失焦：缩得很小再一级级放大，边缘就化开了
+  // 虚化：缩得很小再一级级放大，边缘就化开了
   const defocus = (src, small) => {
     let a = src;
     for (const n of [48, 24, small, 24, 48, 96].filter((n, i) => i > 2 || n >= small)) {
@@ -357,19 +399,35 @@ void main(){
     }
     return a;
   };
-  const HUES = 24, lights = Array.from({ length: HUES }, (_, i) => [false, true].map(dot => {
-    const c = glow(i * 360 / HUES, dot);
-    return [c, defocus(c, 18), defocus(c, 11)];
-  }));
-  function drawDust(b) {
-    if (b.age < 0) return;
-    const u = b.age / b.life, tw = .5 + .5 * Math.sin(b.age * b.beat + b.phase), calmTw = b.blur ? .8 + .2 * tw : tw;
-    const R = b.r * (1 - u * .5) * (.72 + .28 * calmTw) * (b.dot ? 2.6 : 1.7) * Math.min(1, .4 + u * 12);
-    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
-    if (!b.dot) ctx.scale(1 / Math.sqrt(b.long), b.long);              // 有几颗星芒特别长
-    ctx.globalAlpha = Math.pow(1 - u, .5) * (.72 + .28 * calmTw) * b.dim;
-    ctx.drawImage(lights[((Math.round(b.hue / 360 * HUES) % HUES) + HUES) % HUES][b.dot ? 1 : 0][b.blur], -R, -R, R * 2, R * 2);
-    ctx.restore();
+  // 每个字用到时才画：清晰、微虚、很虚 三张
+  const cache = {};
+  const glyph = ch => cache[ch] || (cache[ch] = (() => {
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = c.height = 96;
+    g.fillStyle = '#f00'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = '600 62px "Songti SC","STSong","Noto Serif SC","Noto Serif CJK SC","SimSun",serif';
+    g.fillText(ch, 48, 51);
+    return [c, defocus(c, 28), defocus(c, 14)];
+  })());
+  function drawAir(t) {
+    air.globalCompositeOperation = 'source-over'; air.globalAlpha = 1;
+    air.fillStyle = '#000'; air.fillRect(0, 0, innerWidth, innerHeight);
+    air.globalCompositeOperation = 'lighter';
+    for (const g of glyphs) {
+      const u = g.age / g.life, a = Math.min(1, g.age * 3.5) * Math.min(1, (1 - u) * 2.2) * g.dim;
+      const f = Math.min(1.999, g.blur + Math.max(0, .5 - g.age) + u * u * 1.3), k = Math.floor(f), S = g.size * 1.55 * (1 + u * .12);  // 显出来时对焦，走时又化开
+      air.save(); air.translate(g.x, g.y); air.rotate(g.rot);
+      air.globalAlpha = a * (1 - (f - k)); air.drawImage(glyph(g.ch)[k], -S / 2, -S / 2, S, S);
+      if (k < 2) { air.globalAlpha = a * (f - k); air.drawImage(glyph(g.ch)[k + 1], -S / 2, -S / 2, S, S); }
+      air.restore();
+    }
+    for (const m of motes) {
+      const u = m.still ? .3 : m.age / m.life, a = (m.still ? .6 : Math.min(1, m.age * 8) * Math.min(1, (1 - u) * 2.5)) * m.dim;
+      const glint = Math.pow(.5 + .5 * Math.sin(m.age * m.beat * 2.2 + m.phase), 7);      // 转到某个角度才闪一下
+      if (m.soft) { air.globalAlpha = a * .3; air.fillStyle = '#0f0'; air.beginPath(); air.arc(m.x, m.y, m.soft, 0, 7); air.fill(); continue; }
+      air.globalAlpha = a; air.fillStyle = '#0f0'; air.beginPath(); air.arc(m.x, m.y, m.r, 0, 7); air.fill();
+      if (glint > .1) { air.globalAlpha = a * glint; air.fillStyle = '#00f'; air.beginPath(); air.arc(m.x, m.y, m.r * 1.5, 0, 7); air.fill(); }
+    }
   }
 
   // ---- 液态铬星星 ----
@@ -449,7 +507,7 @@ void main(){
 
   function draw(t) {
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    for (const k of [2, 1, 0]) bits.forEach(b => b.blur === k && drawDust(b)); // 虚的在后，清晰的在前
+    drawAir(t);
     drawEye(t);
     bits.forEach(b => b.chrome && drawChrome(b));
   }
@@ -469,6 +527,9 @@ void main(){
     draw(time);
     if (U) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, airCv);
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform1f(U.T, calm.matches ? 8 : (now / 1000) % 3600);
       gl.uniform1f(U.TINT, .4);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
