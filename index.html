@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit through a large window, with swaying bamboo shadows and the soft focus and grain of an old home video. The light follows the visitor's own clock: pale mornings, golden afternoons, orange dusk, blue moonlight. The mouse cursor is a rainbow eye that scatters pearly down, faint ghostly Chinese characters, chrome stars and small chrome butterflies whose shadows last longest.">
+<meta name="claude:search" content="A full-screen empty wall lit through a large window, with swaying bamboo shadows and the soft focus and grain of an old home video. The light follows the visitor's own clock and season, so winter days end early: pale mornings, golden afternoons, orange dusk, blue moonlight. The mouse cursor is a rainbow eye that scatters pearly down, faint ghostly Chinese characters, chrome stars and small chrome butterflies whose shadows last longest.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -149,14 +149,45 @@ void main(){
     const a = DAY[i], b = DAY[i + 1], k = (h - a[0]) / (b[0] - a[0]), e = k * k * (3 - 2 * k), m = (p, q) => p.map((v, n) => v + (q[n] - v) * e);
     return { sun: m(a[1], b[1]), shade: m(a[2], b[2]), slant: m(a[3], b[3]), cast: m(a[4], b[4]), haze: a[5] + (b[5] - a[5]) * e };
   }
-  // 访客自己的钟；网址后面加 ?t=18.5 可以偷看别的钟点，?t=day 一分钟看完一天
-  const ask = new URLSearchParams(location.search).get('t');
-  function clock() {
-    if (ask === 'day') return (performance.now() / 2500 + 5) % 24;
-    if (ask && +ask >= 0) return +ask % 24;
-    const d = new Date(); return d.getHours() + d.getMinutes() / 60;
+  // ---- 真实的太阳 ----
+  // 不问访客在哪，只从时区猜一个大概的纬度和经度
+  const ZONES = 'Europe/Stockholm 59 18;Europe/Oslo 60 11;Europe/Helsinki 60 25;Europe/Copenhagen 56 13;Atlantic/Reykjavik 64 -22;Europe/London 52 0;Europe/Dublin 53 -6;Europe/Paris 49 2;Europe/Brussels 51 4;Europe/Amsterdam 52 5;Europe/Berlin 52 13;Europe/Zurich 47 9;Europe/Vienna 48 16;Europe/Prague 50 14;Europe/Warsaw 52 21;Europe/Budapest 47 19;Europe/Rome 42 12;Europe/Madrid 40 -4;Europe/Lisbon 39 -9;Europe/Athens 38 24;Europe/Bucharest 44 26;Europe/Sofia 43 23;Europe/Belgrade 45 20;Europe/Zagreb 46 16;Europe/Kiev 50 31;Europe/Kyiv 50 31;Europe/Riga 57 24;Europe/Vilnius 55 25;Europe/Tallinn 59 25;Europe/Minsk 54 28;Europe/Moscow 56 38;Europe/Istanbul 41 29;Asia/Shanghai 32 117;Asia/Chongqing 30 107;Asia/Urumqi 44 88;Asia/Hong_Kong 22 114;Asia/Macau 22 114;Asia/Taipei 25 121;Asia/Tokyo 36 140;Asia/Seoul 38 127;Asia/Pyongyang 39 126;Asia/Singapore 1 104;Asia/Kuala_Lumpur 3 102;Asia/Bangkok 14 100;Asia/Ho_Chi_Minh 11 107;Asia/Saigon 11 107;Asia/Manila 15 121;Asia/Jakarta -6 107;Asia/Kolkata 22 79;Asia/Calcutta 22 79;Asia/Karachi 25 67;Asia/Dhaka 24 90;Asia/Kathmandu 28 85;Asia/Dubai 25 55;Asia/Riyadh 25 47;Asia/Tehran 36 51;Asia/Jerusalem 32 35;Asia/Beirut 34 36;Asia/Tashkent 41 69;Asia/Almaty 43 77;Asia/Ulaanbaatar 48 107;Asia/Novosibirsk 55 83;Asia/Vladivostok 43 132;Africa/Cairo 30 31;Africa/Lagos 6 3;Africa/Nairobi -1 37;Africa/Johannesburg -26 28;Africa/Casablanca 34 -8;Africa/Algiers 37 3;America/New_York 41 -74;America/Toronto 44 -79;America/Montreal 45 -74;America/Halifax 45 -64;America/Chicago 42 -88;America/Winnipeg 50 -97;America/Denver 40 -105;America/Edmonton 53 -113;America/Phoenix 33 -112;America/Los_Angeles 36 -119;America/Vancouver 49 -123;America/Anchorage 61 -150;Pacific/Honolulu 21 -158;America/Mexico_City 19 -99;America/Bogota 5 -74;America/Lima -12 -77;America/Caracas 10 -67;America/Santiago -33 -71;America/Sao_Paulo -23 -47;America/Argentina/Buenos_Aires -35 -58;America/Buenos_Aires -35 -58;Australia/Sydney -34 151;Australia/Melbourne -38 145;Australia/Brisbane -27 153;Australia/Adelaide -35 139;Australia/Perth -32 116;Australia/Hobart -43 147;Pacific/Auckland -37 175';
+  const place = (() => {
+    let z = ''; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    const hit = ZONES.split(';').map(q => q.split(' ')).find(q => q[0] === z);
+    if (hit) return { lat: +hit[1], lon: +hit[2] };
+    const y = new Date().getFullYear(), jan = -new Date(y, 0, 1).getTimezoneOffset(), jul = -new Date(y, 6, 1).getTimezoneOffset();
+    return { lat: jan > jul ? -34 : jan < jul ? 45 : 22, lon: Math.min(jan, jul) / 4 };   // 不认识的时区：看它冬夏拨不拨钟
+  })();
+  // 太阳此刻多高 (度)，离正午多久 (小时，上午为负)
+  function sunAt(d) {
+    const rad = Math.PI / 180, h = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+    const n = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 1)) / 864e5), g = 2 * Math.PI / 365 * (n + (h - 12) / 24);
+    const eq = 229.18 * (.000075 + .001868 * Math.cos(g) - .032077 * Math.sin(g) - .014615 * Math.cos(2 * g) - .040849 * Math.sin(2 * g));
+    const dec = .006918 - .399912 * Math.cos(g) + .070257 * Math.sin(g) - .006758 * Math.cos(2 * g) + .000907 * Math.sin(2 * g) - .002697 * Math.cos(3 * g) + .00148 * Math.sin(3 * g);
+    const off = (((h * 60 + eq + 4 * place.lon + d.getTimezoneOffset()) / 60 - 12) % 24 + 36) % 24 - 12;
+    return { alt: Math.asin(Math.sin(place.lat * rad) * Math.sin(dec) + Math.cos(place.lat * rad) * Math.cos(dec) * Math.cos(off * 15 * rad)) / rad, off };
   }
-  let sky3 = lightAt(clock()), checked = 0;
+  // 太阳的高度对应上面那张表里的哪一刻，上午和下午各一条
+  const AM = [[-14, 4.5], [-5, 6], [1, 6.9], [6, 7.5], [26, 10], [50, 12.5]], PM = [[-13, 22], [-6, 20.3], [0, 19], [9, 17.5], [28, 15], [50, 12.5]];
+  const along = (tab, x) => { if (x <= tab[0][0]) return tab[0][1]; for (let i = 1; i < tab.length; i++) if (x < tab[i][0]) { const [a, p] = tab[i - 1], [b, q] = tab[i]; return p + (q - p) * (x - a) / (b - a); } return tab[tab.length - 1][1]; };
+  function lightNow(d) {
+    const { alt, off } = sunAt(d), a = lightAt(along(AM, alt)), b = lightAt(along(PM, alt)), far = Math.abs(off);
+    const e = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+    const w = far < 10 ? e((off + 1.8) / 3.6) : off > 0 ? 1 - .5 * e((far - 10) / 2) : .5 * e((far - 10) / 2);   // 正午和半夜，上午的光慢慢换成下午的
+    const m = (p, q) => p.map((v, n) => v + (q[n] - v) * w);
+    return { sun: m(a.sun, b.sun), shade: m(a.shade, b.shade), slant: m(a.slant, b.slant), cast: m(a.cast, b.cast), haze: a.haze + (b.haze - a.haze) * w };
+  }
+  // 访客自己的钟。网址后面加 ?t=8.5 看今天的八点半，?t=day 一分钟看完一天，再加 &d=2026-06-21 换个日子
+  const query = new URLSearchParams(location.search), askT = query.get('t'), askD = /^\d{4}-\d\d?-\d\d?$/.test(query.get('d') || '') ? query.get('d').split('-').map(Number) : null;
+  function clock() {
+    const d = new Date();
+    if (askD) d.setFullYear(askD[0], askD[1] - 1, askD[2]);
+    const h = askT === 'day' ? (performance.now() / 2500 + 5) % 24 : askT && +askT >= 0 ? +askT % 24 : null;
+    if (h !== null) d.setHours(Math.floor(h), Math.floor(h % 1 * 60), Math.floor(h * 60 % 1 * 60));
+    return d;
+  }
+  let sky3 = lightNow(clock()), checked = 0;
 
   // ---- 竹影 ----
   function drawLeaves() {
@@ -724,7 +755,7 @@ void main(){
     acc += Math.min((now - last) / 1000, 0.05);
     last = now;
     while (acc >= DT) { time += DT; step(time); acc -= DT; }
-    if (now - checked > 500 || !checked) { checked = now; sky3 = lightAt(clock()); }
+    if (now - checked > (askT === 'day' ? 30 : 2000) || !checked) { checked = now; sky3 = lightNow(clock()); }
     if (sprites.length < TURN) sprites.push(renderStar(sprites.length)); else if (wings.length < WF) wings.push(renderWing(wings.length)); // 每帧算一张，不卡启动
     draw(time);
     if (U) {
