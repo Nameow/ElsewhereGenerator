@@ -223,10 +223,11 @@ void main(){
 
   // ---- 可以随便调的参数 ----
   const TAIL = {
-    every: 9,             // 每走多少像素落下一颗星
-    size: [7.5, 3, 16],   // 常见大小, 最小, 最大
-    specks: 2,            // 每颗星旁边带几粒小光点
-    width: 5,             // 离路线多远以内
+    every: [5.5, 1.5, 24],   // 两颗星的间距：常见, 最密, 最疏
+    size: [6.5, 2.2, 16],  // 常见大小, 最小, 最大
+    specks: 3,            // 每颗星旁边最多带几粒小光点
+    width: 7,             // 大多数离路线多远，少数会飘到三四倍外
+    blurry: .42,          // 有多少是虚的
     fall: [6, 24],        // 一开始往下落的速度 (px/秒)
     weight: 46,           // 越落越快
     breeze: 13,           // 一起被风轻轻推着走
@@ -245,27 +246,33 @@ void main(){
   const drop = { x: mouse.x, y: mouse.y };
   let hue = 0, left = 0, drip = 0;
 
+  const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / .75;   // 多在中间，少数偏远
   function spark(x, y, r, dot) {
+    const blur = Math.random() < TAIL.blurry ? (Math.random() < .45 ? 2 : 1) : 0;    // 0 清晰 1 微虚 2 失焦
+    const far = TAIL.width * (Math.random() < .16 ? 3.4 : 1) * (1 + blur * .5);
     bits.push({
-      dot, r, x: x + rand(-1, 1) * TAIL.width, y: y + rand(-1, 1) * TAIL.width,
-      vx: rand(-14, 14) + vel.x * .02, vy: rand(...TAIL.fall) + vel.y * .02,
-      age: 0, life: rand(...TAIL.life) * (dot ? .85 : 1), hue: hue + rand(-14, 14),
-      rot: rand(-.35, .35), spin: rand(-1, 1), phase: rand(0, 6.283)
+      dot, blur, r: r * [1, 1.1, 1.4][blur], x: x + bell() * far, y: y + bell() * far,
+      vx: rand(-14, 14) + vel.x * .02, vy: rand(...TAIL.fall) * [1, .8, .5][blur] + vel.y * .02,
+      age: -Math.random() * Math.random() * .3, life: rand(...TAIL.life) * (dot ? .85 : 1) * rand(.75, 1.2), hue: hue + bell() * 22,
+      dim: [rand(.75, 1), rand(.5, .85), rand(.3, .6)][blur], long: Math.random() < .22 ? rand(1.3, 1.8) : 1,
+      rot: rand(-.6, .6), spin: rand(-1, 1), phase: rand(0, 6.283), beat: rand(7, 19)
     });
   }
+  let nextGap = 9;
   function sprinkle(x, y) {
-    if (bits.length > 420) return;
-    hue += 6;                              // 颜色沿着路线慢慢流过一整道彩虹
-    spark(x, y, natural(...TAIL.size));
-    for (let i = 0; i < TAIL.specks; i++) spark(x, y, natural(1.5, .8, 3), true);
+    hue += nextGap * .7;                  // 颜色沿着路线慢慢流过一整道彩虹
+    nextGap = natural(...TAIL.every);
+    if (bits.length > 520) return;
+    if (Math.random() < .8) spark(x, y, natural(...TAIL.size));
+    for (let i = Math.floor(rand(0, TAIL.specks + 1)); i > 0; i--) spark(x, y, natural(1.5, .7, 3.6), true);
   }
-  // 沿着真实路线均匀地撒，甩得再快也不会断
+  // 沿着真实路线撒，甩得再快也不会断
   function followPath() {
     for (const q of path) {
       const dx = q.x - drop.x, dy = q.y - drop.y, d = Math.hypot(dx, dy);
-      let at = TAIL.every - left;
-      for (; at <= d; at += TAIL.every) sprinkle(drop.x + dx * at / d, drop.y + dy * at / d);
-      left = d - (at - TAIL.every);
+      let at = left;                       // left：离下一颗还差多远
+      while (at <= d) { sprinkle(drop.x + dx * at / (d || 1), drop.y + dy * at / (d || 1)); at += nextGap; }
+      left = at - d;
       drop.x = q.x; drop.y = q.y;
     }
     path.length = 0;
@@ -341,13 +348,27 @@ void main(){
     else { ray(47, 7, `hsl(${h},95%,52%)`); ray(31, 4, `hsl(${h},100%,84%)`); g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fill(); }
     return c;
   };
-  const HUES = 24, lights = Array.from({ length: HUES }, (_, i) => [glow(i * 360 / HUES, false), glow(i * 360 / HUES, true)]);
+  // 失焦：缩得很小再一级级放大，边缘就化开了
+  const defocus = (src, small) => {
+    let a = src;
+    for (const n of [48, 24, small, 24, 48, 96].filter((n, i) => i > 2 || n >= small)) {
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = c.height = n; g.imageSmoothingQuality = 'high'; g.drawImage(a, 0, 0, n, n); a = c;
+    }
+    return a;
+  };
+  const HUES = 24, lights = Array.from({ length: HUES }, (_, i) => [false, true].map(dot => {
+    const c = glow(i * 360 / HUES, dot);
+    return [c, defocus(c, 18), defocus(c, 11)];
+  }));
   function drawDust(b) {
-    const u = b.age / b.life, tw = .5 + .5 * Math.sin(b.age * 15 + b.phase);
-    const R = b.r * (1 - u * .5) * (.72 + .28 * tw) * (b.dot ? 2.6 : 1.7) * Math.min(1, .4 + u * 12);
+    if (b.age < 0) return;
+    const u = b.age / b.life, tw = .5 + .5 * Math.sin(b.age * b.beat + b.phase), calmTw = b.blur ? .8 + .2 * tw : tw;
+    const R = b.r * (1 - u * .5) * (.72 + .28 * calmTw) * (b.dot ? 2.6 : 1.7) * Math.min(1, .4 + u * 12);
     ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
-    ctx.globalAlpha = Math.pow(1 - u, .5) * (.72 + .28 * tw);
-    ctx.drawImage(lights[((Math.round(b.hue / 360 * HUES) % HUES) + HUES) % HUES][b.dot ? 1 : 0], -R, -R, R * 2, R * 2);
+    if (!b.dot) ctx.scale(1 / Math.sqrt(b.long), b.long);              // 有几颗星芒特别长
+    ctx.globalAlpha = Math.pow(1 - u, .5) * (.72 + .28 * calmTw) * b.dim;
+    ctx.drawImage(lights[((Math.round(b.hue / 360 * HUES) % HUES) + HUES) % HUES][b.dot ? 1 : 0][b.blur], -R, -R, R * 2, R * 2);
     ctx.restore();
   }
 
@@ -428,7 +449,7 @@ void main(){
 
   function draw(t) {
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    bits.forEach(b => b.chrome || drawDust(b));
+    for (const k of [2, 1, 0]) bits.forEach(b => b.blur === k && drawDust(b)); // 虚的在后，清晰的在前
     drawEye(t);
     bits.forEach(b => b.chrome && drawChrome(b));
   }
