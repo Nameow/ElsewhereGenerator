@@ -167,8 +167,10 @@ void main(){
   col += (h(floor(gl_FragCoord.xy / 1.5) + fract(fr * .137) * 91.) - .5) * GRAIN;
   col *= .985 + .015 * sin(gl_FragCoord.y * 2.1);                 // 扫描线
   float snow = step(.5, h(vec2(floor(gl_FragCoord.x / (2. + 7. * row)), floor(gl_FragCoord.y / 1.5) + fr * 7.)));
-  float ill = clamp(wake * .12 + WEAR.y * .40 + bad * .16 * clump + GHOST.x * .08, 0., .42);
-  col = mix(col, vec3(dot(col, vec3(.33, .5, .17))) * mix(vec3(1.), vec3(.97, 1., 1.04), ill), ill);   // 颜色褪掉
+  float ill = clamp(wake * .12 + WEAR.y * (.42 + .30 * noise(vec2(uv.y * 3.2 + WEAR.z, RT * .9))) + bad * .16 * clump + GHOST.x * .08, 0., .72);
+  float cool = smoothstep(-.05, .15, SUN.b - SUN.r);                 // 夜里褪成淡淡的藕荷色，不褪成死灰
+  ill *= 1. - .22 * cool;
+  col = mix(col, vec3(dot(col, vec3(.33, .5, .17))) * mix(vec3(1.), vec3(1.17, 1.03, 1.17), cool) * mix(vec3(1.), mix(vec3(1.05, .985, 1.03), vec3(.98, 1.04, 1.0), h(vec2(WEAR.z, 2.))), ill), ill);   // 颜色褪掉
   // 掉磁：成簇的短划痕，各拖一条尾巴，三种颜色淡得快慢不一，所以尾巴带一点彩
   float many = .012 + bad * (.05 + .27 * clump) + line * .07;
   for (int i = 0; i < 2; i++) {
@@ -270,12 +272,13 @@ void main(){
       for (let i = 13; i > 0; i--) g.lineTo(...at(i / 14, -W(i / 14)));
       g.closePath(); g.fill();
     };
-    // 一簇：三到六片从同一点散开，多半朝下，有的正对着光、有的侧着只剩一条
+    // 一簇：三到七片从同一点散开，多半朝下，有的正对着光、有的侧着只剩一条
     const spray = (x, y, dir, size) => {
-      const n = Math.floor(span(2, 5.4)), fan = span(.7, 1.25);
+      const n = Math.floor(span(3, 7.6)), fan = span(.62, 1.15);
+      dir += Math.atan2(Math.sin(Math.PI / 2 - dir), Math.cos(Math.PI / 2 - dir)) * span(.25, .6);   // 叶子重，一把一把往下垂
       for (let i = 0; i < n; i++) {
         const edgeOn = rnd() < .22;
-        blade(x + span(-3, 3), y + span(-3, 3), dir + ((i + .5) / n - .5) * fan * 1.5 + span(-.17, .17), size * span(.5, 1.12), edgeOn ? span(.03, .06) : span(.1, .155), span(-.12, .4) * (Math.cos(dir) > 0 ? 1 : -1));
+        blade(x + span(-3, 3), y + span(-3, 3), dir + ((i + .5) / n - .5) * fan * 1.5 + span(-.17, .17), size * span(.5, 1.18), edgeOn ? span(.03, .06) : span(.095, .145), span(-.12, .4) * (Math.cos(dir) > 0 ? 1 : -1));
       }
     };
     const twig = (x, y, a, len, size, thick) => {
@@ -288,27 +291,32 @@ void main(){
       }
       spray(x, y, a + side * span(0, .35), size);
     };
-    const cane = (x, y, a, len, thick, size, busy) => {
+    const cane = (x, y, a, len, thick, size, busy, arc = 0) => {             // arc：越往上越弯，细竿会垂下头
       let flip = rnd() < .5 ? 1 : -1, gone = 0;
       while (gone < len) {
         const seg = span(95, 150) * (thick > 9 ? 1.15 : .9), ex = x + Math.cos(a) * seg, ey = y + Math.sin(a) * seg;
         g.lineCap = 'butt'; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.lineTo(ex - Math.cos(a) * 3.5, ey - Math.sin(a) * 3.5); g.stroke();   // 竹节之间留一道缝
         g.lineWidth = thick * 1.28; g.beginPath(); g.moveTo(ex - Math.cos(a) * 8, ey - Math.sin(a) * 8); g.lineTo(ex - Math.cos(a) * 3.5, ey - Math.sin(a) * 3.5); g.stroke();
         g.lineCap = 'round';
-        x = ex; y = ey; gone += seg; flip *= -1; a += span(-.028, .028);
-        if (rnd() < busy) twig(x, y, a + flip * span(.45, .95), span(170, 340), size, Math.max(1.6, thick * .28));
-        if (rnd() < busy * .45) twig(x, y, a - flip * span(.5, 1), span(100, 220), size * .85, Math.max(1.4, thick * .22));
-        thick *= .955;
+        x = ex; y = ey; gone += seg; flip *= -1; a += span(-.028, .028) + arc * Math.pow(gone / len, 1.6);
+        if (gone > len * .22 && rnd() < busy) twig(x, y, a + flip * span(.45, .95), span(170, 340), size, Math.max(1.6, thick * .28));
+        if (gone > len * .3 && rnd() < busy * .55) twig(x, y, a - flip * span(.5, 1), span(100, 220), size * .85, Math.max(1.4, thick * .22));
+        thick *= arc ? .87 : .955;
       }
+      if (arc) spray(x, y, a, size); 
     };
     const ink = k => { g.fillStyle = g.strokeStyle = k; };
-    ink('#f00');                                                                   // 近处：右边一根竿，右上角探进来几枝
-    cane(842, 1060, -1.60, 1150, 14, 104, .9);
-    twig(1045, 40, 2.75, 420, 128, 4.5); twig(1040, 235, 2.95, 300, 116, 3.6); twig(705, -15, 2.1, 250, 112, 3.4);
-    ink('#0f0');                                                                   // 中间：几根虚一些的
-    cane(955, 1060, -1.52, 1150, 20, 135, .8); cane(612, 1060, -1.66, 1150, 13, 120, .62); cane(212, 1060, -1.5, 1150, 11, 112, .34);
+    ink('#f00');                                                                   // 近处：右边一丛，粗细不一、挨着又错开，一根细的弯下来
+    cane(850, 1060, -1.62, 1150, 15, 96, .72);
+    cane(925, 1060, -1.50, 1150, 9, 88, .6);
+    cane(772, 1060, -1.55, 1080, 6.5, 92, .8, -.40);
+    twig(1045, 30, 2.75, 430, 128, 4.5); twig(1040, 250, 2.95, 280, 112, 3.6); twig(560, -20, 2.0, 230, 108, 3);
+    ink('#0f0');                                                                   // 中间：后面一排，虚一些；左边也探出来一根
+    cane(985, 1060, -1.58, 1150, 21, 135, .8); cane(700, 1060, -1.70, 1150, 14, 112, .5); cane(655, 1060, -1.52, 1150, 9, 104, .4);
+    cane(205, 1060, -1.5, 1150, 12, 116, .5); cane(262, 1060, -1.62, 980, 6, 104, .7, .30);
     ink('#00f');                                                                   // 远处：只剩明暗
-    for (let i = 0; i < 74; i++) { const x = N * (1.05 - Math.pow(rnd(), 1.45) * 1.05); spray(x, N * Math.pow(rnd(), 1.25) * (.4 + .65 * x / N), span(.4, 2.7), span(100, 170)); }
+    for (const [x, w] of [[90, 15], [385, 18], [470, 11], [800, 24], [1000, 17]]) cane(x, 1060, -1.57 + span(-.09, .09), 1150, w, 130, .15);
+    for (let i = 0; i < 46; i++) { const x = N * (1.05 - Math.pow(rnd(), 1.45) * 1.05); spray(x, N * Math.pow(rnd(), 1.25) * (.4 + .65 * x / N), span(.4, 2.7), span(100, 170)); }
     return c;
   }
 
@@ -872,7 +880,7 @@ void main(){
       return (t, m) => { wear[0] += .95 * m * p; for (const s of spots) { const a = Math.min(1, Math.abs(s.n(t)) * 1.8) * m * p; if (Math.random() < .01) s.y = rand(0, 1); scars.push([s.y, s.w, a, s.k * a * s.n(t)]); } };
     },
     bleed(p) {                                                                 // 颜色：褪掉、对不齐，自己慢慢晃
-      const n = nerve(.15), f = rand(.3, 1);
+      const n = nerve(.15), f = rand(.55, 1);
       return (t, m) => { wear[1] += m * p * f; tape[2] += m * p * Math.min(1.2, .35 + Math.abs(n(t))); };
     },
     double(p) {                                                                // 重影
@@ -884,13 +892,21 @@ void main(){
       return t => { if (t > end) { k = two ? 1 - k : 0; end = t + far(.04, .4); } return base - k * back; };
     }
   };
+  // 颜色还会自己走掉一阵，跟别的毛病没关系
+  const pale = { from: 5, long: 4, much: .8, shape: SHAPES[1](), n: nerve(.3) };
+  function fadeAway(t) {
+    const u = (t - pale.from) / pale.long;
+    if (u >= 1) Object.assign(pale, { from: t + far(1.5, 14), long: far(.6, 9), much: rand(.45, 1), shape: pick(SHAPES)() });
+    else if (u >= 0) { const m = pale.much * Math.max(0, pale.shape(u, t)); wear[1] += m; tape[2] += m * Math.min(.9, .2 + Math.abs(pale.n(t))); }
+  }
   function newSpell(t, small) {
     const now = sky3.slant[0], others = [7.5, 10, 15, 17.5, 19].map(lightAt).filter(q => Math.abs(q.slant[0] - now) > .4);
     past = others.length ? others[Math.floor(rand(0, others.length))] : lightAt(7.5);
     const bag = Object.keys(AILS).filter(k => k !== lead).sort(() => Math.random() - .5);          // 不连着两次同一种
     const long = small ? far(.18, 1.6) : far(1.6, 8.5), many = small ? (Math.random() < .7 ? 1 : 2) : 2 + Math.floor(rand(0, 3.4));
+    if (!bag.slice(0, many).includes('bleed') && Math.random() < .55) { bag.splice(bag.indexOf('bleed'), bag.includes('bleed') ? 1 : 0); bag.splice(many - (small ? 0 : 1), 0, 'bleed'); }   // 掉色最常见
     lead = bag[0];
-    spell = { at: t, long, seed: rand(0, 99), acts: bag.slice(0, many).map((name, i) => {
+    spell = { at: t, long, seed: rand(0, 99), acts: bag.slice(0, many + (small && bag[many] === 'bleed' ? 1 : 0)).map((name, i) => {
       const a = i ? rand(0, .6) : 0, b = i ? Math.min(1, a + far(.15, .9)) : 1, short = name === 'stuck' || name === 'slip';
       const at = a * long, len = Math.max(.12, (b - a) * long);
       return { name, at, long: short ? Math.min(len, far(.25, 1.7)) : len, shape: pick(SHAPES)(), power: (i ? rand(.4, 1) : rand(.75, 1.1)) * (small ? .7 : 1), run: null };
@@ -913,6 +929,8 @@ void main(){
     if (!spell && t > nextSpell) newSpell(t, Math.random() < TAPES.small);
     still();
     let stuck = null;
+    if (t > 60 && pale.from < t - 60) pale.from = t + 2;
+    fadeAway(t);
     if (spell) {
       const age = t - spell.at;
       wear[2] = spell.seed;
@@ -921,11 +939,12 @@ void main(){
         a.run = a.run || AILS[a.name](a.power);
         const v = a.run(t, Math.max(0, a.shape(u, t)), u); if (a.name === 'stuck') stuck = v;
       }
-      wear[0] = Math.min(1, wear[0]); wear[1] = Math.min(1, wear[1]);
+      wear[0] = Math.min(1, wear[0]);
       if (age > spell.long) { spell = null; nextSpell = t + (Math.random() < TAPES.again ? far(.12, .9) : far(...TAPES.rest)); }
       // 墙上的字也被带坏：坏得最厉害的时候，会忽然变成别的字
       if (wear[0] > .4 && glyphs.length && Math.random() < .05) { const g = glyphs[Math.floor(rand(0, glyphs.length))]; g.ch = pick(loose); g.x += rand(-9, 9); }
     } else if (Math.random() < .004) { kick = side() * far(.003, .014); beatEnd = 0; }                // 平时偶尔自己抽一下
+    wear[1] = Math.min(1, wear[1]); tape[2] = Math.min(1.3, tape[2]);
     if (t > beatEnd) { beat = (beat + 1) % 997; beatEnd = t + (spell ? far(.016, .16) : far(.05, .45)); tear(); }
     if (stuck !== null) sceneTime = stuck;
     else if (t > stepEnd) { sceneTime = t % 3600; stepEnd = t + (Math.random() < .04 ? far(.12, .35) : far(.045, .095)); }   // 画面走得也不匀
