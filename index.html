@@ -55,15 +55,12 @@ float leaf(vec2 u, float blur, vec3 ch){
   return dot(c, ch) / 6.;
 }
 float leaves(vec2 q){
-  float up = clamp(q.y + .55, 0., 1.1);                 // 竹子从下往上，越高摆得越大
-  float gust = .4 + 1. * noise(vec2(T * .2, 4.));       // 一阵一阵的风
-  vec2 sway = vec2(sin(T*.62) * .024 + sin(T*1.37 + 1.) * .009, 0.) * up * up * gust;   // 整根一起弯，不扭
   vec2 u = q * .80 + .5;
   // 离墙近的清楚，远的虚；同一根枝条上也有近有远
   float depth = noise(q * 2.3 + 3.);
-  float near = smoothstep(.10, .78, leaf(u + sway, .3 + 2.3 * depth * depth + HAZE, vec3(1,0,0)));
-  float mid  = smoothstep(.06, .86, leaf(u + sway * .7 + vec2(sin(T*.8 + 2.) * .006 * up, 0.), 2.7 + depth + HAZE, vec3(0,1,0)));
-  float far  = smoothstep(.15, .8, leaf(u + sway * .45, 4.5 + HAZE * .5, vec3(0,0,1)));
+  float near = smoothstep(.10, .78, leaf(u, .3 + 2.3 * depth * depth + HAZE, vec3(1,0,0)));
+  float mid  = smoothstep(.06, .86, leaf(u, 2.7 + depth + HAZE, vec3(0,1,0)));
+  float far  = smoothstep(.15, .8, leaf(u, 4.5 + HAZE * .5, vec3(0,0,1)));
   return 1. - (1. - mix(.88, .66, depth) * near) * (1. - .56 * mid) * (1. - .42 * far);
 }
 float edge(float d, float s){ return smoothstep(-s, s, d); }
@@ -255,49 +252,58 @@ void main(){
   let sky3 = lightNow(clock()), checked = 0;
 
   // ---- 竹影 ----
-  function drawLeaves() {
-    const N = 1024, c = document.createElement('canvas'), g = c.getContext('2d');
-    c.width = c.height = N;
-    g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
-    g.globalCompositeOperation = 'lighter';
-    g.lineCap = 'round';
+  // 竹子是一节一节连着的：竿扎在地里，枝挂在竿上，叶簇挂在枝上，叶子挂在叶簇上。每个点都记着自己挂在哪儿，风来了各动各的
+  const canes = [];
+  function growBamboo() {
+    const N = 1024, V = [];
+    let layer = 0, stem = 0, twigAt = null, sprayAt = null, blow = 0;
+    const put = (x, y) => { const s = sprayAt || [x, y, 0], t = twigAt || [x, y, 0]; V.push(x, y, s[0], s[1], t[0], t[1], t[2], s[2], blow, stem, layer, sprayAt ? 1 : 0); };
+    const strip = pts => { for (let i = 0; i + 2 < pts.length; i++) { put(...pts[i]); put(...pts[i + 1]); put(...pts[i + 2]); } };
+    const rod = (x0, y0, x1, y1, w0, w1 = w0) => {
+      const l = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / l / 2, ny = (x1 - x0) / l / 2;
+      strip([[x0 + nx * w0, y0 + ny * w0], [x0 - nx * w0, y0 - ny * w0], [x1 + nx * w1, y1 + ny * w1], [x1 - nx * w1, y1 - ny * w1]]);
+    };
     let seed = 23;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, span = (a, b) => a + rnd() * (b - a);
     // 竹叶：靠近叶柄四分之一处最宽，后面拖一条长长的尖，整片微微下弯
     const blade = (x, y, a, len, wide, bend) => {
       const at = (u, w) => { const t = a + bend * u, r = len * u; return [x + Math.cos(a + bend * u * .5) * r - Math.sin(t) * w, y + Math.sin(a + bend * u * .5) * r + Math.cos(t) * w]; };
       const W = u => len * wide * .5 * Math.pow(Math.sin(Math.PI * Math.pow(u, .62)), .85) * (1 - u * .25);
-      g.beginPath(); g.moveTo(x, y);
-      for (let i = 1; i <= 14; i++) g.lineTo(...at(i / 14, W(i / 14)));
-      for (let i = 13; i > 0; i--) g.lineTo(...at(i / 14, -W(i / 14)));
-      g.closePath(); g.fill();
+      const pts = [[x, y]]; blow = span(0, 6.28);
+      for (let i = 1; i < 9; i++) pts.push(at(i / 9, W(i / 9)), at(i / 9, -W(i / 9)));
+      pts.push(at(1, 0)); strip(pts);
     };
     // 一簇：三到七片从同一点散开，多半朝下，有的正对着光、有的侧着只剩一条
     const spray = (x, y, dir, size) => {
       const n = Math.floor(span(3, 7.6)), fan = span(.62, 1.15);
+      sprayAt = [x, y, span(0, 6.28)];
       dir += Math.atan2(Math.sin(Math.PI / 2 - dir), Math.cos(Math.PI / 2 - dir)) * span(.25, .6);   // 叶子重，一把一把往下垂
       for (let i = 0; i < n; i++) {
         const edgeOn = rnd() < .22;
         blade(x + span(-3, 3), y + span(-3, 3), dir + ((i + .5) / n - .5) * fan * 1.5 + span(-.17, .17), size * span(.5, 1.18), edgeOn ? span(.03, .06) : span(.095, .145), span(-.12, .4) * (Math.cos(dir) > 0 ? 1 : -1));
       }
+      sprayAt = null;
     };
     const twig = (x, y, a, len, size, thick) => {
+      twigAt = [x, y, span(0, 6.28)];
       const n = 12, st = len / n, side = Math.cos(a) > 0 ? 1 : -1;
       for (let i = 0; i <= n; i++) {
         const u = i / n, nx = x + Math.cos(a) * st, ny = y + Math.sin(a) * st;
-        g.lineWidth = Math.max(1, thick * (1 - u * .75)); g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        const w = Math.max(1.3, thick * (1 - u * .75)); rod(x, y, nx, ny, w);
         x = nx; y = ny; a += side * (.018 + u * .05) + span(-.05, .05);          // 被叶子压弯
-        if (i > 2 && i % 2 && rnd() < .72) { const e = a + (rnd() < .6 ? side : -side) * span(.35, .8), l = span(14, 46); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(e) * l, y + Math.sin(e) * l); g.stroke(); spray(x + Math.cos(e) * l, y + Math.sin(e) * l, e + side * span(.1, .5), size * span(.55, .9)); }
+        if (i > 2 && i % 2 && rnd() < .72) { const e = a + (rnd() < .6 ? side : -side) * span(.35, .8), l = span(14, 46); rod(x, y, x + Math.cos(e) * l, y + Math.sin(e) * l, w * .8); spray(x + Math.cos(e) * l, y + Math.sin(e) * l, e + side * span(.1, .5), size * span(.55, .9)); }
       }
       spray(x, y, a + side * span(0, .35), size);
+      twigAt = null;
     };
     const cane = (x, y, a, len, thick, size, busy, arc = 0) => {             // arc：越往上越弯，细竿会垂下头
       let flip = rnd() < .5 ? 1 : -1, gone = 0;
+      stem = canes.push({ x, beat: 4.6 - Math.min(thick, 22) * .11 + span(-.4, .4), give: (1.25 - Math.min(thick, 22) * .034) * span(.8, 1.2) }) - 1;   // 细的软、弹得快，粗的硬、慢
       while (gone < len) {
         const seg = span(95, 150) * (thick > 9 ? 1.15 : .9), ex = x + Math.cos(a) * seg, ey = y + Math.sin(a) * seg;
-        g.lineCap = 'butt'; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.lineTo(ex - Math.cos(a) * 3.5, ey - Math.sin(a) * 3.5); g.stroke();   // 竹节之间留一道缝
-        g.lineWidth = thick * 1.28; g.beginPath(); g.moveTo(ex - Math.cos(a) * 8, ey - Math.sin(a) * 8); g.lineTo(ex - Math.cos(a) * 3.5, ey - Math.sin(a) * 3.5); g.stroke();
-        g.lineCap = 'round';
+        const cx = Math.cos(a), sy = Math.sin(a);
+        for (let i = 0; i < 4; i++) rod(x + cx * (seg - 3.5) * i / 4, y + sy * (seg - 3.5) * i / 4, x + cx * (seg - 3.5) * (i + 1) / 4, y + sy * (seg - 3.5) * (i + 1) / 4, thick);   // 竹节之间留一道缝
+        rod(ex - cx * 8, ey - sy * 8, ex - cx * 3.5, ey - sy * 3.5, thick * 1.28);
         x = ex; y = ey; gone += seg; flip *= -1; a += span(-.028, .028) + arc * Math.pow(gone / len, 1.6);
         if (gone > len * .22 && rnd() < busy) twig(x, y, a + flip * span(.45, .95), span(170, 340), size, Math.max(1.6, thick * .28));
         if (gone > len * .3 && rnd() < busy * .55) twig(x, y, a - flip * span(.5, 1), span(100, 220), size * .85, Math.max(1.4, thick * .22));
@@ -305,20 +311,56 @@ void main(){
       }
       if (arc) spray(x, y, a, size); 
     };
-    const ink = k => { g.fillStyle = g.strokeStyle = k; };
-    ink('#f00');                                                                   // 近处：右边一丛，粗细不一、挨着又错开，一根细的弯下来
-    cane(850, 1060, -1.62, 1150, 15, 96, .72);
-    cane(925, 1060, -1.50, 1150, 9, 88, .6);
-    cane(772, 1060, -1.55, 1080, 6.5, 92, .8, -.40);
-    twig(1045, 30, 2.75, 430, 128, 4.5); twig(1040, 250, 2.95, 280, 112, 3.6); twig(560, -20, 2.0, 230, 108, 3);
-    ink('#0f0');                                                                   // 中间：后面一排，虚一些；左边也探出来一根
-    cane(985, 1060, -1.58, 1150, 21, 135, .8); cane(700, 1060, -1.70, 1150, 14, 112, .5); cane(655, 1060, -1.52, 1150, 9, 104, .4);
-    cane(205, 1060, -1.5, 1150, 12, 116, .5); cane(262, 1060, -1.62, 980, 6, 104, .7, .30);
-    ink('#00f');                                                                   // 远处：只剩明暗
-    for (const [x, w] of [[90, 15], [385, 18], [470, 11], [800, 24], [1000, 17]]) cane(x, 1060, -1.57 + span(-.09, .09), 1150, w, 130, .15);
-    for (let i = 0; i < 46; i++) { const x = N * (1.05 - Math.pow(rnd(), 1.45) * 1.05); spray(x, N * Math.pow(rnd(), 1.25) * (.4 + .65 * x / N), span(.4, 2.7), span(100, 170)); }
-    return c;
+    const loose = () => { stem = canes.push({ x: 900, beat: 3, give: 0 }) - 1; };          // 从画外探进来的枝
+    layer = 0;                                                                     // 近处：右边一丛，粗细不一、挨着又错开，细的弯下来
+    cane(850, 1060, -1.62, 1150, 15, 96, .78);
+    cane(925, 1060, -1.50, 1150, 9, 88, .7);
+    cane(772, 1060, -1.55, 1080, 6.5, 92, .85, -.40);
+    cane(888, 1060, -1.66, 1150, 5.5, 84, .75, -.22);
+    cane(1000, 1060, -1.60, 1150, 12, 92, .7);
+    loose(); twig(1045, 30, 2.75, 430, 120, 4.5); twig(1040, 250, 2.95, 280, 108, 3.6); twig(560, -20, 2.0, 230, 104, 3); twig(330, -20, 1.9, 190, 98, 2.8);
+    layer = 1;                                                                     // 中间：后面一排，虚一些；左边也探出来两根
+    cane(985, 1060, -1.58, 1150, 21, 126, .75); cane(700, 1060, -1.70, 1150, 14, 112, .6); cane(655, 1060, -1.52, 1150, 9, 104, .55); cane(810, 1060, -1.50, 1150, 11, 108, .6);
+    cane(205, 1060, -1.5, 1150, 12, 112, .55); cane(262, 1060, -1.62, 980, 6, 100, .75, .30); cane(120, 1060, -1.58, 1150, 8, 104, .5);
+    layer = 2;                                                                     // 远处：只剩明暗
+    for (const [x, w] of [[90, 15], [385, 18], [470, 11], [560, 14], [800, 24], [1000, 17]]) cane(x, 1060, -1.57 + span(-.09, .09), 1150, w, 130, .15);
+    loose();
+    for (let i = 0; i < 54; i++) { const x = N * (1.05 - Math.pow(rnd(), 1.45) * 1.05); spray(x, N * Math.pow(rnd(), 1.25) * (.4 + .65 * x / N), span(.4, 2.7), span(100, 170)); }
+    return new Float32Array(V);
   }
+  // 风：平时几乎不动，隔几秒来一阵，从一头扫到另一头；竿被压过去，风一松就弹回来晃两下
+  const dice = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+  function windOn(q, t) {
+    let lean = 0, push = 0;
+    for (let k = Math.floor(t / 6) - 2; k <= t / 6; k++) {
+      const way = dice(k, 5) < .78 ? -1 : 1, force = .12 + Math.pow(dice(k, 2), 2.2) * .95, hold = .5 + dice(k, 3) * 2.4;
+      const a = t - k * 6 - dice(k, 1) * 5 - (way < 0 ? 1024 - q.x : q.x) / 1024 * 1.1; if (a < 0) continue;
+      const rise = m => 1 - Math.exp(-m / .5) * (1 + m / .5), b = a - hold;
+      lean += way * force * (b < 0 ? rise(a) : rise(hold) * Math.exp(-b / 1.15) * Math.cos(b * q.beat));
+      push += force * (b < 0 ? rise(a) : rise(hold) * Math.exp(-b / .8));
+    }
+    return [lean * q.give, Math.min(1.2, push)];
+  }
+  const SWAY = `
+attribute vec4 a, b, c;                       // 位置+叶簇挂点, 枝挂点+枝和叶簇的脾气, 叶子的脾气+哪根竿+哪一层+是不是叶子
+uniform vec2 W[40]; uniform float T;
+varying float layer;
+vec2 turn(vec2 p, vec2 o, float r){ vec2 d = p - o; float k = cos(r), s = sin(r); return o + vec2(d.x * k - d.y * s, d.x * s + d.y * k); }
+void main(){
+  vec2 w = W[int(c.y + .5)], p = a.xy, s = a.zw, t = b.xy;
+  float g = w.y;
+  float flick = c.w * (g * .085 * sin(T * (7. + sin(c.x * 3.) * 2.5) + c.x) + .010 * sin(T * 1.7 + c.x * 5.));
+  float shake = g * .11 * sin(T * (3.9 + sin(b.w * 7.) * 1.3) + b.w) + .014 * sin(T * (.8 + .3 * sin(b.w * 9.)) + b.w);
+  p = turn(p, s, flick + shake);
+  float far = min(1., distance(s, t) / 260.), side = clamp((s.x - t.x) / 70., -1., 1.);
+  float nod = side * far * (g * (.055 + .060 * sin(T * (2.1 + sin(b.z * 5.) * .7) + b.z)) + .008 * sin(T * .7 + b.z));   // 枝头上下点
+  p = turn(p, t, nod);
+  float up = clamp((1060. - t.y) / 1060., 0., 1.1);
+  p = turn(p, t, w.x * up * .05);
+  p += vec2(w.x * up * up * 25., abs(w.x) * up * up * 3.);     // 根不动，越高弯得越多
+  layer = c.z;
+  gl_Position = vec4(p.x / 512. - 1., 1. - p.y / 512., 0., 1.);
+}`;
 
   // 光标和尾巴先画在这张看不见的画布上，再交给着色器一起变成"录像"
   const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -327,7 +369,7 @@ void main(){
   const airCv = document.createElement('canvas'), air = airCv.getContext('2d', { willReadFrequently: true });
   const scene = document.getElementById('scene');
   const gl = scene.getContext('webgl', { antialias: false, alpha: false });
-  let U = null, quality = 1;
+  let U = null, quality = 1, blowLeaves = null;
   // 显卡把画面收走时不要僵在那里，恢复后重新开始
   scene.addEventListener('webglcontextlost', e => { e.preventDefault(); U = null; });
   scene.addEventListener('webglcontextrestored', () => location.reload());
@@ -341,20 +383,21 @@ void main(){
     const prog = gl.createProgram();
     gl.attachShader(prog, make(gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}'));
     gl.attachShader(prog, make(gl.FRAGMENT_SHADER, document.getElementById('frag').textContent));
+    gl.bindAttribLocation(prog, 0, 'p');
     gl.linkProgram(prog);
     if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       gl.useProgram(prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      const whole = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, whole);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-      const at = gl.getAttribLocation(prog, 'p');
+      const at = 0;
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
       const leafTex = gl.createTexture(), cursorTex = gl.createTexture(), airTex = gl.createTexture();
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, leafTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, drawLeaves());
-      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1024, 1024, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
       gl.uniform1i(gl.getUniformLocation(prog, 'F'), 1);
@@ -375,6 +418,31 @@ void main(){
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T'), TINT: gl.getUniformLocation(prog, 'TINT') };
       for (const k of ['RT', 'BEAT', 'TAPE', 'GHOST', 'WEAR', 'PAST', 'PSLANT', 'SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
+      // 竹影每走一格重画一次，画在自己的一张小图里
+      const grove = growBamboo(), bush = gl.createBuffer(), swing = gl.createProgram(), room = gl.createFramebuffer(), W = new Float32Array(80);
+      gl.attachShader(swing, make(gl.VERTEX_SHADER, SWAY));
+      gl.attachShader(swing, make(gl.FRAGMENT_SHADER, 'precision mediump float;varying float layer;void main(){gl_FragColor=layer<.5?vec4(1.,0.,0.,1.):layer<1.5?vec4(0.,1.,0.,1.):vec4(0.,0.,1.,1.);}'));
+      ['a', 'b', 'c'].forEach((k, i) => gl.bindAttribLocation(swing, i, k));
+      gl.linkProgram(swing);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bush); gl.bufferData(gl.ARRAY_BUFFER, grove, gl.STATIC_DRAW); gl.bindBuffer(gl.ARRAY_BUFFER, whole);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, room); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, leafTex, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const wAt = gl.getUniformLocation(swing, 'W'), tAt = gl.getUniformLocation(swing, 'T');
+      let drawn = -1;
+      blowLeaves = t => {
+        if (t === drawn) return;
+        drawn = t;
+        canes.forEach((q, i) => W.set(windOn(q, t), i * 2));
+        gl.useProgram(swing); gl.uniform2fv(wAt, W); gl.uniform1f(tAt, t);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, room); gl.viewport(0, 0, 1024, 1024); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bush);
+        for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, i * 16); }
+        gl.drawArrays(gl.TRIANGLES, 0, grove.length / 12);
+        gl.disable(gl.BLEND); gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
+        gl.bindBuffer(gl.ARRAY_BUFFER, whole); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.useProgram(prog);
+        gl.activeTexture(gl.TEXTURE1); gl.generateMipmap(gl.TEXTURE_2D); gl.activeTexture(gl.TEXTURE0);
+      };
     }
   }
   if (!U) scene.replaceWith(cv); // 没有 WebGL 时只显示光标
@@ -966,6 +1034,7 @@ void main(){
     draw(time);
     runTape(now / 1000);
     if (U) {
+      blowLeaves(calm.matches ? 8 : sceneTime);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
       if (airFresh) { gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, airCv); gl.activeTexture(gl.TEXTURE0); }
       gl.uniform1f(U.T, calm.matches ? 8 : sceneTime); gl.uniform1f(U.RT, calm.matches ? 0 : (now / 1000) % 3600); gl.uniform4fv(U.TAPE, tape); gl.uniform4fv(U.GHOST, ghost); gl.uniform4fv(U.WEAR, wear); gl.uniform3fv(U.PAST, past.sun); gl.uniform3fv(U.PSLANT, past.slant);
