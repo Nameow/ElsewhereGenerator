@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elsewhere</title>
-<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and trails a fluffy, swaying tail made of small rainbow stars.">
+<meta name="claude:search" content="A full-screen empty wall lit by window sunlight, with hanging leaf shadows swaying in the wind and the soft focus and grain of an old home video. The mouse cursor is a rainbow eye that looks where it goes and blinks, scattering liquid chrome stars, and leaves a glowing trail of tiny rainbow stars along its path that twinkle, sink gently and fade.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#1a1518}
@@ -213,18 +213,24 @@ void main(){
   addEventListener('resize', resize);
   resize();
 
-  const follow = e => { mouse.x = e.clientX; mouse.y = e.clientY; };
+  const follow = e => {
+    const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    (all.length ? all : [e]).forEach(q => path.push({ x: q.clientX, y: q.clientY }));
+    mouse.x = e.clientX; mouse.y = e.clientY;
+  };
   addEventListener('pointermove', follow);
   addEventListener('pointerdown', e => { follow(e); blink = 0; }); // 点一下也会眨
 
   // ---- 可以随便调的参数 ----
   const TAIL = {
-    stars: 120,       // 由多少颗星星组成
-    length: 165,      // 静止时的长度 (px)
-    fluff: 15,        // 中段最蓬的地方有多宽
-    wag: .3,          // 摇摆幅度
-    speed: 2.7,       // 摇摆快慢
-    damping: .93      // 越接近 1 越甩得开
+    every: 9,             // 每走多少像素落下一颗星
+    size: [7.5, 3, 16],   // 常见大小, 最小, 最大
+    specks: 2,            // 每颗星旁边带几粒小光点
+    width: 5,             // 离路线多远以内
+    fall: [6, 24],        // 一开始往下落的速度 (px/秒)
+    weight: 46,           // 越落越快
+    breeze: 13,           // 一起被风轻轻推着走
+    life: [1.3, 2.5]      // 亮多久 (秒)
   };
   const BLINK = { every: [2.2, 5], time: .3, stars: [5, 13], size: [6, 2.5, 15] }   // size: 常见大小, 最小, 最大;
 
@@ -235,49 +241,34 @@ void main(){
   const vel = { x: 0, y: 0 }, was = { x: mouse.x, y: mouse.y }, look = { x: 0, y: 0 };
   let blink = -1, nextBlink = 1.6, tilt = 0, wide = 0;
 
-  // 看不见的骨架：一条会甩会摇的链子，星星都长在它上面
-  const J = 18, bone = Array.from({ length: J }, (_, i) => ({ x: mouse.x + i * 8, y: mouse.y + i * 3, px: mouse.x + i * 8, py: mouse.y + i * 3 }));
-  let stretch = 1, shed = 0;
-  const fluffAt = u => 2 + TAIL.fluff * Math.pow(Math.sin(Math.PI * Math.min(1, .05 + u * .93)), .85);
-  const fur = Array.from({ length: TAIL.stars }, () => ({
-    u: Math.pow(Math.random(), .85), side: (Math.random() + Math.random() + Math.random() - 1.5) * 1.25,
-    r: natural(4.2, 1.4, 12.5), lag: rand(.6, 1.25), seed: rand(0, 99), rot: rand(-.8, .8), x: mouse.x, y: mouse.y
-  })).sort((a, b) => a.u - b.u);
+  const path = [];                         // 鼠标刚走过、还没撒星星的点
+  const drop = { x: mouse.x, y: mouse.y };
+  let hue = 0, left = 0, drip = 0;
 
-  function moveTail(t, speed) {
-    stretch += (1 + Math.min(.7, speed / 1800) - stretch) * (1 - Math.exp(-DT * 6));
-    const gap = TAIL.length / (J - 1) * stretch, wag = calm.matches ? 0 : TAIL.wag;
-    bone.forEach((p, i) => {
-      if (!i) return;
-      const u = i / (J - 1), vx = (p.x - p.px) * TAIL.damping, vy = (p.y - p.py) * TAIL.damping;
-      p.px = p.x; p.py = p.y;
-      p.x += vx + .09 + Math.sin(t * TAIL.speed - u * 3.4) * wag * u;
-      p.y += vy + .2 * (1 - 1.75 * u) + Math.sin(t * TAIL.speed * .63 - u * 4.2 + 1) * wag * .7 * u;
+  function spark(x, y, r, dot) {
+    bits.push({
+      dot, r, x: x + rand(-1, 1) * TAIL.width, y: y + rand(-1, 1) * TAIL.width,
+      vx: rand(-14, 14) + vel.x * .02, vy: rand(...TAIL.fall) + vel.y * .02,
+      age: 0, life: rand(...TAIL.life) * (dot ? .85 : 1), hue: hue + rand(-14, 14),
+      rot: rand(-.35, .35), spin: rand(-1, 1), phase: rand(0, 6.283)
     });
-    for (let n = 0; n < 12; n++) {
-      bone[0].x = mouse.x + 9; bone[0].y = mouse.y + 3;
-      for (let i = 1; i < J; i++) {
-        const a = bone[i - 1], b = bone[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || .001;
-        const k = (d - gap) / d, h = i === 1 ? 0 : .5;
-        a.x += dx * k * h; a.y += dy * k * h; b.x -= dx * k * (1 - h); b.y -= dy * k * (1 - h);
-      }
+  }
+  function sprinkle(x, y) {
+    if (bits.length > 420) return;
+    hue += 6;                              // 颜色沿着路线慢慢流过一整道彩虹
+    spark(x, y, natural(...TAIL.size));
+    for (let i = 0; i < TAIL.specks; i++) spark(x, y, natural(1.5, .8, 3), true);
+  }
+  // 沿着真实路线均匀地撒，甩得再快也不会断
+  function followPath() {
+    for (const q of path) {
+      const dx = q.x - drop.x, dy = q.y - drop.y, d = Math.hypot(dx, dy);
+      let at = TAIL.every - left;
+      for (; at <= d; at += TAIL.every) sprinkle(drop.x + dx * at / d, drop.y + dy * at / d);
+      left = d - (at - TAIL.every);
+      drop.x = q.x; drop.y = q.y;
     }
-    // 每颗星星追着骨架上自己的位置跑，越靠尾尖越慢半拍
-    fur.forEach(f => {
-      const q = f.u * (J - 1), i = Math.min(J - 2, Math.floor(q)), a = bone[i], b = bone[i + 1], m = q - i;
-      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = -(b.y - a.y) / d, ny = (b.x - a.x) / d;
-      const w = fluffAt(f.u) * (f.side + .22 * Math.sin(t * 2.6 + f.seed)), k = 1 - Math.exp(-DT * (42 - 26 * f.u) * f.lag);
-      f.x += (a.x + (b.x - a.x) * m + nx * w - f.x) * k;
-      f.y += (a.y + (b.y - a.y) * m + ny * w - f.y) * k;
-      f.hue = f.u * 300 + f.side * 22 - t * 50;
-    });
-    // 尾尖偶尔掉下一两颗
-    shed += (calm.matches ? 0 : .9 + speed / 45) * DT;
-    if (shed > 1) {
-      shed = 0;
-      const f = fur[Math.floor(rand(.6, 1) * fur.length)], a = rand(0, 6.283), v = rand(6, 26);
-      bits.push({ x: f.x, y: f.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: rand(.7, 1.5), r: natural(3, 1.4, 7), hue: f.hue, rot: f.rot, spin: rand(-1.5, 1.5), seed: f.seed });
-    }
+    path.length = 0;
   }
   function burst() {
     const n = Math.round(rand(...BLINK.stars));
@@ -293,8 +284,10 @@ void main(){
     vel.x += ((mouse.x - was.x) / DT - vel.x) * k; vel.y += ((mouse.y - was.y) / DT - vel.y) * k;
     was.x = mouse.x; was.y = mouse.y;
 
-    moveTail(t, Math.hypot(vel.x, vel.y));
+    followPath();
     if (!calm.matches) {
+      drip += DT;                          // 停着时，偶尔从眼睛下面落一颗
+      if (drip > .34) { drip = rand(0, .15); hue += 14; spark(mouse.x + rand(-12, 12), mouse.y + 7, natural(3.4, 1.6, 7), Math.random() < .5); }
       if (t > nextBlink) { blink = 0; nextBlink = t + (Math.random() < .2 ? .45 : rand(...BLINK.every)); }
     }
     if (blink >= 0) {
@@ -308,11 +301,12 @@ void main(){
       b.age += DT;
       if (b.age < 0) { b.x += vel.x * DT; b.y += vel.y * DT; continue; }
       if (b.age > b.life) { bits.splice(i, 1); continue; }
-      const drag = Math.exp(-DT * (b.chrome ? 1.5 : 1.9));
+      const drag = Math.exp(-DT * (b.chrome ? 1.5 : .5));
       if (b.chrome) b.vy += 190 * DT;
       else {
-        b.vx += Math.sin(b.y * .021 + t * 1.4 + b.seed) * 45 * DT;
-        b.vy += (Math.cos(b.x * .019 - t * 1.1 + b.seed) * 45 - 10) * DT;
+        const wind = Math.sin(t * .8 + b.y * .006) * TAIL.breeze;
+        b.vx += (wind - b.vx) * DT * 1.6;
+        b.vy += TAIL.weight * (b.dot ? .6 : 1) * DT;
       }
       b.vx *= drag; b.vy *= drag;
       b.x += b.vx * DT; b.y += b.vy * DT; b.rot += b.spin * DT;
@@ -331,25 +325,29 @@ void main(){
     stops.forEach(([o, c]) => g.addColorStop(o, c));
     return g;
   };
-  // 四角星的轮廓，pinch 越小角越尖
-  function star(r, pinch) {
-    ctx.beginPath(); ctx.moveTo(r, 0);
-    for (let i = 1; i <= 4; i++) {
-      const a = i * Math.PI / 2, m = a - Math.PI / 4;
-      ctx.quadraticCurveTo(Math.cos(m) * r * pinch, Math.sin(m) * r * pinch, Math.cos(a) * r, Math.sin(a) * r);
-    }
-    ctx.closePath();
-  }
-
-  function drawDust(b, t) {
-    const u = b.age / b.life, tw = .78 + .22 * Math.sin(t * 9 + b.seed * 7);
-    const r = b.r * Math.min(1, u * 9) * Math.pow(1 - u, .6) * tw;
-    if (r < .3) return;
+  // 一颗会发光的小星：外面一圈彩色柔光，细细的星芒，中心一点白。先画好 24 种颜色，之后只贴图
+  const glow = (h, dot) => {
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = c.height = 96; g.translate(48, 48);
+    const a = g.createRadialGradient(0, 0, 0, 0, 0, dot ? 40 : 30);
+    [[0, .95], [.3, .55], [.62, .18], [1, 0]].forEach(([o, k]) => a.addColorStop(o, `hsla(${h},100%,58%,${k})`));
+    g.fillStyle = a; g.beginPath(); g.arc(0, 0, 47, 0, 7); g.fill();
+    const ray = (R, w, color) => {
+      g.beginPath(); g.moveTo(R, 0);
+      for (let i = 1; i <= 4; i++) { const e = i * Math.PI / 2, m = e - Math.PI / 4; g.quadraticCurveTo(Math.cos(m) * w, Math.sin(m) * w, Math.cos(e) * R, Math.sin(e) * R); }
+      g.fillStyle = color; g.fill();
+    };
+    if (dot) { g.fillStyle = `hsl(${h},100%,76%)`; g.beginPath(); g.arc(0, 0, 15, 0, 7); g.fill(); }
+    else { ray(47, 7, `hsl(${h},95%,52%)`); ray(31, 4, `hsl(${h},100%,84%)`); g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fill(); }
+    return c;
+  };
+  const HUES = 24, lights = Array.from({ length: HUES }, (_, i) => [glow(i * 360 / HUES, false), glow(i * 360 / HUES, true)]);
+  function drawDust(b) {
+    const u = b.age / b.life, tw = .5 + .5 * Math.sin(b.age * 15 + b.phase);
+    const R = b.r * (1 - u * .5) * (.72 + .28 * tw) * (b.dot ? 2.6 : 1.7) * Math.min(1, .4 + u * 12);
     ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
-    ctx.fillStyle = `hsla(${b.hue},95%,66%,.2)`;
-    ctx.beginPath(); ctx.arc(0, 0, r * .95, 0, 7); ctx.fill();
-    ctx.fillStyle = `hsl(${b.hue},88%,60%)`; star(r * 1.25, .2); ctx.fill();
-    ctx.fillStyle = `hsl(${b.hue},100%,94%)`; star(r * .62, .22); ctx.fill();
+    ctx.globalAlpha = Math.pow(1 - u, .5) * (.72 + .28 * tw);
+    ctx.drawImage(lights[((Math.round(b.hue / 360 * HUES) % HUES) + HUES) % HUES][b.dot ? 1 : 0], -R, -R, R * 2, R * 2);
     ctx.restore();
   }
 
@@ -399,14 +397,6 @@ void main(){
     ctx.restore();
   }
 
-  function drawFur(f, t) {
-    const r = f.r * (1 - .5 * f.u) * (.85 + .15 * Math.sin(t * 7 + f.seed * 5)) * 1.3;
-    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot + Math.sin(t * 1.7 + f.seed) * .35);
-    ctx.fillStyle = `hsl(${f.hue},84%,${60 + f.side * 6}%)`; star(r, .24); ctx.fill();
-    ctx.fillStyle = `hsl(${f.hue + 12},100%,93%)`; star(r * .5, .24); ctx.fill();
-    ctx.restore();
-  }
-
   // 彩虹眼
   function drawEye(t) {
     const open = blink < 0 ? 1 : Math.pow(Math.abs(1 - blink * 2), .8);
@@ -438,8 +428,7 @@ void main(){
 
   function draw(t) {
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    bits.forEach(b => b.chrome || drawDust(b, t));
-    for (let i = fur.length - 1; i >= 0; i--) drawFur(fur[i], t);
+    bits.forEach(b => b.chrome || drawDust(b));
     drawEye(t);
     bits.forEach(b => b.chrome && drawChrome(b));
   }
