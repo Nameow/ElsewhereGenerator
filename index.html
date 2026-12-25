@@ -23,6 +23,7 @@ uniform sampler2D F;   // 叶子剪影：R 近处的枝条，G 中间，B 远处
 uniform sampler2D M;   // R 字  G 发白的绒毛  B 影子和灰屑
 uniform float RT;      // 真实的秒数（T 是画面里的时间，会卡）
 uniform vec4 TAPE;     // 磁带毛病：横线位置, 横线强度, 错位, 跳动
+uniform vec4 GHOST;    // 鬼影：浓淡, 错开多远, 另一个时辰的光有多浓, 它在哪个高度经过
 uniform float TINT;    // 光标透光的程度（果冻会投下彩色的影子）
 
 // ---- 可以随便调的参数 ----
@@ -63,11 +64,12 @@ float leaves(vec2 q){
 float edge(float d, float s){ return smoothstep(-s, s, d); }
 float pane(vec2 q, vec2 b, float s){ return edge(b.x - abs(q.x), s) * edge(b.y - abs(q.y), s); }
 
+vec3 slant;            // 平时等于 SLANT，画鬼影时换成另一个时辰的
 vec2 toWindow(vec2 uv){
   vec2 p = (uv - .5) * vec2(R.x / R.y, 1.);
   p /= clamp(R.x / R.y, .62, 1.25);
-  vec2 q = vec2(p.x + p.y * SLANT.x, p.y - p.x * SLANT.y);
-  q.x += sin(T * .025) * .03 + SLANT.z;
+  vec2 q = vec2(p.x + p.y * slant.x, p.y - p.x * slant.y);
+  q.x += sin(T * .025) * .03 + slant.z;
   return q;
 }
 float light(vec2 uv){
@@ -90,15 +92,16 @@ vec3 shadow(vec2 uv){
 }
 void main(){
   vec2 uv = gl_FragCoord.xy / R;
+  slant = SLANT;
   float fr = floor(RT * 24.);
   // ---- 老录像带 ----
   float row = h(vec2(floor(gl_FragCoord.y / 2.), fr));
   float d = uv.y - TAPE.x;
-  float line = exp(-d * d / .00011) * TAPE.y;                        // 那条滚过去的横线
-  float wake = smoothstep(.085, 0., abs(d)) * TAPE.y;                // 横线上下被它拖歪的地方
+  float line = exp(-d * d / .0009) * TAPE.y;                         // 信号弱下去的那一小段，没有清楚的边
+  float wake = smoothstep(.16, 0., abs(d)) * TAPE.y;                 // 上下跟着微微歪掉的地方
   float block = h(vec2(floor(uv.y * 11. + h(vec2(fr, 1.)) * 11.), fr));
   uv.x += (row - .5) * .7 / R.x;
-  uv.x += line * (row - .5) * .09 + wake * (row * .35 + .65) * .011 * sign(d);
+  uv.x += line * (row - .5) * .016 + line * .012;
   uv.x += step(.6, block) * (block - .8) * TAPE.z;                   // 整块整块地错开
   uv.y += TAPE.w;                                                    // 画面跳一下
   float foot = 1. - smoothstep(0., 1., gl_FragCoord.y / (R.y * .012));
@@ -107,6 +110,20 @@ void main(){
   vec2 off = vec2(FRINGE * (.6 + 1.6 * abs(uv.x - .5)), 0.);
   float lr = light(uv - off), lb = light(uv + off);
   vec3 L = vec3(lr, (lr + lb) * .5, lb) * shadow(uv);
+
+  // 鬼影：旁边多出一个淡淡的、错开的自己
+  if (GHOST.x > .003) {
+    float echo = light(uv - vec2(GHOST.y, 0.)), echo2 = light(uv - vec2(GHOST.y * 2.1, .002));
+    L = mix(L, vec3(echo), GHOST.x * .34); L = mix(L, vec3(echo2), GHOST.x * .13);
+  }
+  // 有时候，另一个时辰的窗光会从墙上经过：斜的方向是反的，像那盘带子上没洗干净的上一次录像
+  if (GHOST.z > .003) {
+    slant = vec3(-SLANT.x * .9 - .16, -SLANT.y * .8 - .05, SLANT.z - .07);
+    float past = light(uv + vec2(.03, .0));
+    slant = SLANT;
+    float veil = exp(-pow((uv.y - GHOST.w) / .17, 2.)) * (.72 + .28 * h(vec2(floor(gl_FragCoord.y / 3.), floor(RT * 9.))));
+    L = mix(L, vec3(past), GHOST.z * veil * .62);
+  }
 
   // 字：落在光里是影子，落在暗处变成光
   float lit = (lr + lb) * .5;
@@ -129,14 +146,27 @@ void main(){
   vec4 r = texture2D(C, uv - vec2(1.1, 0.) / R), g = texture2D(C, uv), b = texture2D(C, uv + vec2(1.1, 0.) / R);
   col = col * (1. - vec3(r.a, g.a, b.a)) + vec3(r.r, g.g, b.b) * mix(.82, 1., lr) * min(vec3(1.), mix(vec3(1.), SUN + .16, .6));
 
+  if (GHOST.x > .003) {                                              // 眼睛和蝴蝶也有
+    vec4 e = texture2D(C, uv - vec2(GHOST.y, 0.));
+    col = mix(col, col * (1. - e.a) + vec3(dot(e.rgb, vec3(.33))), GHOST.x * .30);
+  }
+
   vec2 v = uv - .5;
   col *= 1. - .55 * dot(v, v);
   col *= 1. + (h(vec2(fr, 3.)) - .5) * .014;                      // 曝光微闪
   col += (h(floor(gl_FragCoord.xy / 1.5) + fract(fr * .137) * 91.) - .5) * GRAIN;
   col *= .985 + .015 * sin(gl_FragCoord.y * 2.1);                 // 扫描线
   float snow = step(.5, h(vec2(floor(gl_FragCoord.x / (2. + 7. * row)), floor(gl_FragCoord.y / 1.5) + fr * 7.)));
-  col = mix(col, vec3(dot(col, vec3(.33, .5, .17))), clamp(wake * .55 + TAPE.z * 4., 0., .7));   // 出毛病时颜色也掉
-  col += (vec3(.95, .93, 1.) - col) * line * snow * (.12 + .75 * smoothstep(.3, .75, noise(vec2(uv.x * 5. + fr * 3.7, fr)))) - vec3(.10) * smoothstep(.012, .0, abs(d + .014)) * TAPE.y;
+  float ill = clamp(wake * .4 + TAPE.z * 4. + GHOST.x * .28, 0., .7);
+  col = mix(col, vec3(dot(col, vec3(.33, .5, .17))), ill);           // 出毛病时颜色也褪掉
+  // 掉磁：零星几道短划痕，后面拖一条越来越淡的尾巴
+  float slow = floor(RT * 13.), who = floor(gl_FragCoord.y / 2.);
+  float from = h(vec2(who, slow)) * 1.3 - .3, run = uv.x - from;
+  float scar = step(.0, run) * exp(-run * (7. + 26. * h(vec2(slow, who)))) * step(.80, h(vec2(who + 5., slow)));
+  col += (SUN + .12 - col * .6) * scar * smoothstep(.05, .0, abs(d)) * TAPE.y * .30;
+  col *= 1. - .05 * line;
+  float hum = fract(uv.y + RT * .047);                               // 一条很宽很淡的暗带，一直慢慢往上爬
+  col *= 1. - .045 * smoothstep(.0, .16, hum) * smoothstep(.42, .16, hum);
   col += foot * (snow - .5) * .16;
   gl_FragColor = vec4(mix(vec3(.10, .075, .10), vec3(1.), clamp(col, 0., 1.)), 1.);
 }
@@ -313,7 +343,7 @@ void main(){
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       U = { R: gl.getUniformLocation(prog, 'R'), T: gl.getUniformLocation(prog, 'T'), TINT: gl.getUniformLocation(prog, 'TINT') };
-      for (const k of ['RT', 'TAPE', 'SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
+      for (const k of ['RT', 'TAPE', 'GHOST', 'SUN', 'SHADE', 'SLANT', 'CAST', 'HAZE']) U[k] = gl.getUniformLocation(prog, k);
     }
   }
   if (!U) scene.replaceWith(cv); // 没有 WebGL 时只显示光标
@@ -762,19 +792,21 @@ void main(){
   // ---- 磁带的毛病 ----
   // 画面本来就一顿一顿 (每秒 14 格)；隔几秒随机来一次：滚一条横线、卡住再跳回来、整块错位
   const TAPES = { every: [3.5, 11], fps: 14 };
-  let sceneTime = 8, nextTape = 3, tape = [0, 0, 0, 0], faults = [];
+  let sceneTime = 8, nextTape = 3, tape = [0, 0, 0, 0], ghost = [0, .02, 0, .5], faults = [];
   function runTape(t) {
     if (calm.matches) return;
     if (nextTape - t > 20) nextTape = t + 3;                                    // 钟绕回零点
     if (t > nextTape) {
       nextTape = t + rand(...TAPES.every);
       const p = Math.random();
-      if (p < .68) faults.push({ kind: 'line', at: t, long: rand(.9, 2.6), from: rand(.55, 1.1), to: rand(-.1, .4), up: Math.random() < .25, power: rand(.55, 1) });
-      if (p > .5) { faults.push({ kind: 'stick', at: t + rand(0, .4), long: rand(.18, .6) }); }
-      if (p > .82 || Math.random() < .15) faults.push({ kind: 'tear', at: t + rand(0, .5), long: rand(.08, .24), power: rand(.03, .09) });
+      if (p < .5) faults.push({ kind: 'line', at: t, long: rand(1.8, 4.2), from: rand(.6, 1.1), to: rand(-.1, .45), up: Math.random() < .3, power: rand(.45, 1) });
+      if (p > .3 && p < .85) faults.push({ kind: 'ghost', at: t + rand(0, .8), long: rand(2.4, 6), off: rand(.014, .042) * (Math.random() < .8 ? 1 : -1), power: rand(.5, 1) });
+      if (Math.random() < .34) faults.push({ kind: 'past', at: t + rand(0, 1), long: rand(3.5, 7), from: rand(.7, 1.15), to: rand(-.15, .35), up: Math.random() < .5, power: rand(.6, 1) });
+      if (p > .74) faults.push({ kind: 'stick', at: t + rand(0, .4), long: rand(.18, .6) });
+      if (p > .93) faults.push({ kind: 'tear', at: t + rand(0, .5), long: rand(.07, .16), power: rand(.02, .05) });
       if (Math.random() < .22) nextTape = t + rand(.5, 1.3);                      // 有时候接连来两下
     }
-    tape = [0, 0, 0, 0];
+    tape = [0, 0, 0, 0]; ghost = [0, ghost[1], 0, ghost[3]];
     let stuck = false;
     faults = faults.filter(f => t < f.at + f.long + .12);
     for (const f of faults) {
@@ -782,8 +814,11 @@ void main(){
       if (u < 0) continue;
       if (f.kind === 'line' && u < 1) {
         const step = Math.floor(u * f.long * 20) / (f.long * 20), k = f.up ? 1 - step : step;
-        tape[0] = f.from + (f.to - f.from) * k; tape[1] = f.power * Math.min(1, u * 8, (1 - u) * 8) * (Math.random() < .12 ? .25 : 1);
+        tape[0] = f.from + (f.to - f.from) * k; tape[1] = f.power * Math.sin(Math.PI * u) * (Math.random() < .15 ? .3 : 1);
       }
+      const rise = Math.pow(Math.sin(Math.PI * Math.min(1, u)), 1.4) * (Math.random() < .06 ? .55 : 1);                    // 慢慢浮出来，再慢慢没掉
+      if (f.kind === 'ghost' && u < 1) { ghost[0] = f.power * rise; ghost[1] = f.off * (1 + .25 * Math.sin(t * .9)); }
+      if (f.kind === 'past' && u < 1) { ghost[2] = f.power * rise; ghost[3] = f.from + (f.to - f.from) * (f.up ? 1 - u : u); }
       if (f.kind === 'stick') { if (u < 1) stuck = true; else tape[3] = rand(-.012, .012); }   // 卡住；松开的那几格上下跳
       if (f.kind === 'tear' && u < 1) { tape[2] = f.power; tape[3] = rand(-.004, .004); }
     }
@@ -810,7 +845,7 @@ void main(){
       gl.activeTexture(gl.TEXTURE2);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, airCv);
       gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1f(U.T, calm.matches ? 8 : sceneTime); gl.uniform1f(U.RT, calm.matches ? 0 : (now / 1000) % 3600); gl.uniform4fv(U.TAPE, tape);
+      gl.uniform1f(U.T, calm.matches ? 8 : sceneTime); gl.uniform1f(U.RT, calm.matches ? 0 : (now / 1000) % 3600); gl.uniform4fv(U.TAPE, tape); gl.uniform4fv(U.GHOST, ghost);
       gl.uniform1f(U.TINT, .4);
       gl.uniform3fv(U.SUN, sky3.sun); gl.uniform3fv(U.SHADE, sky3.shade); gl.uniform3fv(U.SLANT, sky3.slant);
       gl.uniform2f(U.CAST, sky3.cast[0], sky3.cast[1]); gl.uniform1f(U.HAZE, sky3.haze);
