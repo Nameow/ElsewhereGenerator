@@ -891,11 +891,11 @@ void main(){
 
   // ---- 磁带的毛病 ----
   // 每种毛病有自己的脾气和快慢，每次凑几样来，起落也不一样；时间上成串地来，中间有长有短的安静
-  const TAPES = { rest: [1.2, 17], again: .3, small: .45 };                    // 两次之间歇多久, 有多大机会紧跟着再来一下, 有多少次只是小毛病
+  const TAPES = { wait: 13, again: .16, linger: .14 };                         // 平均隔多少秒（纯随机，猜不到下一次）, 有多大机会紧跟着再闪一下, 有多大机会赖着不走
   const LINES = 256, torn = new Uint8Array(LINES * 4);
   const far = (a, b) => a * Math.pow(b / a, Math.random());                    // 短的多、长的少
   const side = () => Math.random() < .5 ? -1 : 1;
-  let sceneTime = 8, spell = null, nextSpell = 3, tape, ghost, wear, past = lightAt(17.5);
+  let sceneTime = 8, spell = null, nextSpell = performance.now() / 1000 + rand(4, 14), tape, ghost, wear, past = lightAt(17.5);
   let beat = 0, beatEnd = 0, stepEnd = 0, tornFresh = true, lead = '', kick, rough, scars;
   const still = () => { tape = [0, 0, 0, 0]; ghost = [0, .02, 0, .5]; wear = [0, 0, 0, 0]; kick = 0; rough = 0; scars = []; };
   still();
@@ -937,7 +937,7 @@ void main(){
       return (t, m) => { kick += x(t) * size * m * p; tape[3] += y(t) * size * .8 * m * p; scars.push([.5, 9, 0, x(t) * size * m * p]); };
     },
     slip(p) {                                                                  // 滑：先绷着，忽然松手往上溜，再弹回来
-      const hold = rand(.1, .55), way = side() * (p > .75 && Math.random() < .45 ? 1 : far(.05, .5) * p), over = rand(.1, .3), n = nerve(.5);
+      const hold = rand(0, .12), way = side() * (p > .75 && Math.random() < .45 ? 1 : far(.05, .5) * p), over = rand(.1, .3), n = nerve(.5);
       return (t, m, u) => {
         const a = (u - hold) / over, b = Math.abs(way) === 1 ? 0 : Math.max(0, 1 - (u - hold - over) / .06);
         tape[3] += a < 0 ? n(t) * .006 : a < 1 ? way * a * a : way * b; kick += (a > 0 && a < 1 ? .05 : 0) * way * p;
@@ -961,7 +961,7 @@ void main(){
     }
   };
   // 掉色、重影、掉磁各有自己的时间，不用等发作也会来，来了待得也久：歇多久, 待多久, 多重
-  const SOLO = { bleed: [[1, 9], [1.5, 14], [.45, 1]], double: [[2.5, 15], [1.5, 10], [.35, 1]], patch: [[1.5, 11], [1, 9], [.4, 1]] };
+  const SOLO = { bleed: [[1.5, 11], [1.5, 14], [.45, 1]], double: [[3.2, 19], [1.5, 10], [.35, 1]], patch: [[2, 14], [1, 9], [.4, 1]] };
   const solos = Object.keys(SOLO).map((name, i) => ({ name, from: 3 + i * 4, long: 4, shape: SHAPES[1](), run: null, on: false }));
   const pickPast = () => {
     const now = sky3.slant[0], others = [7.5, 10, 15, 17.5, 19].map(lightAt).filter(q => Math.abs(q.slant[0] - now) > .4);
@@ -981,20 +981,27 @@ void main(){
   }
   // 会动的那几种：多半只是轻轻一下，偶尔才来一次大的，而且一次最多一个大的
   const MOVES = ['lean', 'crease', 'shiver', 'slip', 'stuck'];
-  const might = big => { const d = Math.random(); return d < .62 ? rand(.08, .28) : d < .87 || !big ? rand(.3, .55) : rand(.85, 1.15); };
-  function newSpell(t, small) {
-    if (!solos[1].on) pickPast();
-    const mix = a => a.slice().sort(() => Math.random() - .5);
-    const moves = mix(MOVES.filter(k => k !== lead)).slice(0, small ? 1 : 1 + (Math.random() < .5) + (Math.random() < .2));     // 不连着两次同一种
-    const stains = mix(Object.keys(SOLO)).slice(0, small ? +(Math.random() < .6) : 1 + (Math.random() < .6) + (Math.random() < .25));
-    const long = small ? far(.18, 1.6) : far(1.6, 8.5); let big = !small;
+  const might = big => { const d = Math.random(); return d < .55 ? rand(.16, .38) : d < .84 || !big ? rand(.4, .65) : rand(.85, 1.15); };
+  // 像幻觉：没有前兆，一下子就在那儿，一下子又没了，墙跟什么都没发生过一样
+  const FLASH = [
+    () => () => 1,
+    () => () => 1,
+    () => { const a = rand(.25, .6), b = a + rand(.08, .25); return u => u > a && u < b ? 0 : 1; },            // 闪掉，又在
+    () => { const n = nerve(.45); return (u, t) => u < .12 || Math.abs(n(t)) > .14 ? 1 : 0; }                  // 忽隐忽现
+  ];
+  const nextOne = () => Math.random() < TAPES.again ? far(.15, 1.4) : .6 - Math.log(1 - Math.random()) * TAPES.wait;
+  function newSpell(t) {
+    const mix = a => a.slice().sort(() => Math.random() - .5), d = Math.random();
+    const moves = mix(MOVES.filter(k => k !== lead)).slice(0, d < .68 ? 1 : d < .93 ? 2 : 3);                   // 不连着两次同一种
+    const along = Math.random() < .3 ? [pick(Object.keys(SOLO))] : [];                                         // 有时带着一层重影或者掉色一起闪出来
+    if (along[0] === 'double' && !solos[1].on) pickPast();
+    const long = Math.random() < TAPES.linger ? far(1.6, 4.5) : far(.12, 1.5), shape = pick(FLASH)(); let big = true;
     lead = moves[0];
-    spell = { at: t, long, seed: rand(0, 99), acts: moves.concat(stains).map((name, i) => {
-      const a = i ? rand(0, .6) : 0, b = i ? Math.min(1, a + far(.15, .9)) : 1, moving = MOVES.includes(name);
-      const power = moving ? might(big) : rand(.5, 1); if (moving && power > .8) big = false;
-      const at = a * long, len = Math.max(.12, (b - a) * long);
-      return { name, at, long: name === 'stuck' || name === 'slip' ? Math.min(len, far(.25, 1.7)) : len, shape: pick(SHAPES)(), power, run: null };
+    spell = { at: t, long, seed: rand(0, 99), acts: moves.concat(along).map(name => {
+      const power = MOVES.includes(name) ? might(big) : rand(.6, 1); if (power > .8) big = false;
+      return { name, at: 0, long, shape, power, run: null };
     }) };
+    beatEnd = stepEnd = 0;                                                       // 当场就变，不等下一拍
   }
   // 从上往下一行一行算：上一行歪多少，下一行就接着歪，只往回收一点
   function tear() {
@@ -1010,7 +1017,7 @@ void main(){
   }
   function runTape(t) {
     if (calm.matches) { if (!beat) { beat = 1; tear(); } return; }
-    if (!spell && t > nextSpell) newSpell(t, Math.random() < TAPES.small);
+    if (!spell && t > nextSpell) newSpell(t);
     still();
     let stuck = null;
     runSolos(t);
@@ -1022,10 +1029,10 @@ void main(){
         a.run = a.run || AILS[a.name](a.power);
         const v = a.run(t, Math.max(0, a.shape(u, t)), u); if (a.name === 'stuck') stuck = v;
       }
-      if (age > spell.long) { spell = null; nextSpell = t + (Math.random() < TAPES.again ? far(.12, .9) : far(...TAPES.rest)); }
+      if (age > spell.long) { spell = null; nextSpell = t + nextOne(); beatEnd = 0; }
       // 墙上的字也被带坏：坏得最厉害的时候，会忽然变成别的字
       if (wear[0] > .4 && glyphs.length && Math.random() < .05) { const g = glyphs[Math.floor(rand(0, glyphs.length))]; g.ch = pick(loose); g.x += rand(-9, 9); }
-    } else if (Math.random() < .004) { kick = side() * far(.003, .014); beatEnd = 0; }                // 平时偶尔自己抽一下
+    } else if (Math.random() < .0012) { kick = side() * far(.003, .014); beatEnd = 0; }                // 平时偶尔自己抽一下
     wear[0] = Math.min(1, wear[0]); wear[1] = Math.min(1, wear[1]); tape[2] = Math.min(1.3, tape[2]);
     if (t > beatEnd) { beat = (beat + 1) % 997; beatEnd = t + (spell || solos[2].on ? far(.016, .16) : far(.05, .45)); tear(); }
     if (stuck !== null) sceneTime = stuck;
